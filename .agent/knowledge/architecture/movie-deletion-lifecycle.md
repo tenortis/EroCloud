@@ -15,7 +15,8 @@ Das Löschen von Filmen interagiert mit folgenden Datenbank-Tabellen:
 * **`movies`**: Haupttabelle für Filme (Creator-Entwürfe und Historie).
   * Spalten: `status` (`'active'`, `'inactive'`, `'blocked'`, `'deleted'`), `deleted_datetime` (Zeitpunkt der Soft-Löschung).
 * **`movies_online`**: Liste der aktuell auf den Portalen sichtbaren und aktiven Filme.
-* **`movies_access`**: Kundenzugriffe/Käufe für die jeweiligen Filme.
+* **`movies_access`**: Kundenzugriffe/Käufe für die jeweiligen Filme. *(Hinweis: Stille Admin-/Creator-Vorschauen aus dem EroCMS laufen vollständig getrennt über `movies_admin_previews` und schreiben niemals in `movies_access`, damit Statistik und Regeln 1–3 durch eigene Film-Checks unverfälscht bleiben.)*
+* **`movies_admin_previews`**: Dauerhaftes Audit-Log für 15-Minuten-Admin-Vorschautokens (Eigentümer-Prüfung, Kontext, `first_stream_at`, `range_hits`, `denied_not_owner`); bleibt auch nach physischer Löschung eines Films erhalten.
 * **`movies_deleted`**: Log-/Archivtabelle für gelöschte Filme (wird nur vom Cronjob befüllt).
   * Zusätzliche Spalten: `folder_size_bytes`, `deleted_by`.
 

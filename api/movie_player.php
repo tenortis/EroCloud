@@ -49,6 +49,44 @@ if (strpos($access_token_raw, '?') !== false) {
 }
 
 // =========================================================================
+// STILLE ADMIN-/CREATOR-VORSCHAU (0 Einträge / 0 Updates in `movies_access`)
+// =========================================================================
+if ($user_streaming_key === 'admin_preview') {
+    require_once SOURCEDIR . '/includes/admin_movie_preview.inc.php';
+    $clientIp = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
+    $ua       = trim((string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
+    $rangeHdr = trim((string)($_SERVER['HTTP_RANGE'] ?? ''));
+
+    $previewAuth = ec_admin_preview_authorize_stream($movie_id_raw, $access_token_raw, $clientIp);
+    if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) {
+        @session_write_close();
+    }
+
+    if ($previewAuth === null || empty($previewAuth->movie)) {
+        p4c_close(DB_HOST);
+        $api['error'] = 'access denid';
+        print_xml($api);
+    }
+
+    ec_admin_preview_record_stream_hit(
+        (int)$previewAuth->preview_id,
+        $clientIp,
+        $ua,
+        $rangeHdr,
+        !empty($previewAuth->is_first_stream)
+    );
+
+    $movie_ary = $previewAuth->movie;
+    $file = MOVIES_PATH . '/' . $movie_ary->storage_location . '/' . $movie_ary->merchant_id . '/' . $movie_ary->id . '/' . $movie_ary->filename;
+
+    p4c_close(DB_HOST);
+    p4c_errorlog(error_get_last());
+
+    $stream = new VideoStream($file, 'video/mp4');
+    $stream->start();
+}
+
+// =========================================================================
 // FAST-PATH: Session-Stream-Cache für extrem schnelles Seeking ohne DB-Last
 // =========================================================================
 $cacheKey = sha1($user_streaming_key . '|' . $movie_id_raw . '|' . $access_token_raw);

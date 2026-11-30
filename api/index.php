@@ -151,6 +151,11 @@ if($_GET['api_name'] == 'get_movies') {
 } else if($_GET['api_name'] == 'check_api_key') {
     check_api_key_exists($api_key);
     include_once(API_DIR.'/includes/check_api_key.inc.php');
+
+// Stille Admin-/Creator-Videovorschau ohne Statistik-/Lösch-Beeinflussung
+} else if($_GET['api_name'] == 'get_admin_preview_url') {
+    check_api_key_exists($api_key);
+    include_once(API_DIR.'/includes/get_admin_preview_url.inc.php');
 }
 
 #echo '<pre>';
