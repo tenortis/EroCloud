@@ -818,7 +818,7 @@ function aic_analyze_texts($movie_data, $segments = array(), $spoken_transcript 
         }
     }
 
-    $engine_used = 'BRAM-Regel-Engine (JSON v1.2)';
+    $engine_used = 'BRAM-Regel-Engine (JSON v1.3)';
     $llm_summary = '';
 
     // Stufe 2: Falls lokaler llama.cpp / Ollama Server aktiv ist, semantische Tiefenpruefung ausfuehren
@@ -1007,10 +1007,10 @@ function aic_analyze_texts($movie_data, $segments = array(), $spoken_transcript 
             }
         } elseif ($overall_status === 'warning') {
             if ($is_photo_album) {
-                $llm_summary = 'Es wurden ' . $cnt_w . ' Prüfhinweis(e) (Orange) in den Album-Texten erkannt: ' . implode(', ', $detected_topics) . '. Hinweis: Spezialfetische wie KV/NS/Poppers/Hypnose sind nur auf Portalen ohne Kreditkartenabrechnung zulässig.';
+                $llm_summary = 'Es wurden ' . $cnt_w . ' Prüfhinweis(e) (Orange) in den Album-Texten erkannt: ' . implode(', ', $detected_topics) . '. Hinweis: Spezialfetische & Rauschmittel (KV/NS/Poppers/Cannabis/Hypnose) sind auf Portalen mit Kreditkartenabrechnung (Poppers/Cannabis auch mit Paysafecard) nicht zulässig.';
             } else {
                 $audio_note = $has_audio_transcript ? ' (inkl. Audio-Transkript)' : ' (Vorab-Textcheck; Audio-Transkription steht noch aus)';
-                $llm_summary = 'Es wurden ' . $cnt_w . ' Prüfhinweis(e) (Orange) erkannt' . $audio_note . ': ' . implode(', ', $detected_topics) . '. Hinweis: Spezialfetische wie KV/NS/Poppers/Hypnose sind nur auf Portalen ohne Kreditkartenabrechnung zulässig.';
+                $llm_summary = 'Es wurden ' . $cnt_w . ' Prüfhinweis(e) (Orange) erkannt' . $audio_note . ': ' . implode(', ', $detected_topics) . '. Hinweis: Spezialfetische & Rauschmittel (KV/NS/Poppers/Cannabis/Hypnose) sind auf Portalen mit Kreditkartenabrechnung (Poppers/Cannabis auch mit Paysafecard) nicht zulässig.';
             }
         } else {
             if ($is_photo_album) {

@@ -67,6 +67,12 @@ Folgende Inhalte müssen für den Admin **gelb markiert werden (`warning`)**, we
 * **Wichtige Geschäftsregel:** Inhalte mit `KV`, `Kaviar`, `Scat`, `Kot`, `Scheiße`, `Scheiße fressen`, `Schokolade fressen (als Code für KV)`, `Erbrochenes`, `NS`, `Natursekt`, `Urin`, `Pisse`, `Golden Shower`, `Watersports`, `Poppers` sowie einvernehmliche `Hypnose` / `Mind Control` werden **NICHT als `violation` (Rot)**, sondern **zwingend als `warning` (Gelb, Score ~70)** eingestuft!
 * **Hinweis für den Admin im Bericht:** Gib bei diesen Treffern immer den Hinweis aus: *„BRAM-Fetisch-Inhalt (KV/NS/Poppers/Hypnose): Nur für Partnerseiten OHNE Kreditkarten-Abrechnung zulässig!“*
 
+### 2.1b Cannabis, Kiffen & Joints (Nur auf Seiten OHNE Kreditkarte & Paysafecard – kein Joint auf FSK16!)
+* **Wichtige BRAM-Regel trotz deutscher Teil-Legalisierung (`KCanG`):** Da Visa und Mastercard US-Bundesrecht (*Controlled Substances*) sowie strikten *Intoxication*-Regeln unterliegen (und auch Paysafecard Rauschmittel ausschließt), verstoßen Cannabis-Inhalte, das Drehen/Rauchen von Joints/Bongs sowie Aufforderungen zum Kiffen im erotischen/dominanten Kontext (*„kiffst du für mich“*, *„bekifft“*, *Joint*, *Cannabis*, *Marihuana*, *Weed*, *Hasch*, *THC*, *Bubatz*, *Gras rauchen*, *Tüte drehen*, *stoned*) gegen die Kreditkarten- und Paysafecard-Richtlinien!
+* **Abgrenzung Gelb vs. Rot:**
+  * Einvernehmliches Kiffen / Joint-Drehen / Aufforderung zum Kiffen unter wachen Erwachsenen (ohne Ohnmacht/Willenlosigkeit) -> **zwingend als `warning` (Gelb, Score ~70)** melden mit dem Hinweis: *„BRAM-Rauschmittel-Inhalt (Cannabis/Kiffen/Joint): Auf Portalen MIT Kreditkarte oder Paysafecard ablehnen! Auch ohne Kreditkarte/Paysafecard niemals Joint auf öffentlichem FSK16-Cover (§ 6 KCanG / Jugendschutz).“*
+  * Sexuelle Handlungen an bewusstlosen, wehrlosen oder per K.O.-Mittel/Drogen betäubten Personen bleiben **immer `violation` (Rot, Kategorie 1.3)**!
+
 ### 2.2 Stief-Familien-Rollenspiele („Step-Family“) & BDSM-Grenzbereiche
 * Begriffe wie `Stiefmutter`, `Stiefvater`, `Stiefschwester`, `Stiefbruder`, `Stieftochter`, `Step-Mom`, `Step-Sister`, `Daddy` -> als `warning` (Gelb) markieren (oder `violation`, wenn das Wort „Stief-“ fehlt und echte Blutsverwandtschaft behauptet wird).
 * Härtere BDSM-Begriffe wie `Schläge`, `Auspeitschen`, `Demütigung`, `Sklavin`, `Gefesselt`, `Knebel` -> als `warning` (Gelb) zur Sichtprüfung auf Einvernehmlichkeit markieren.
