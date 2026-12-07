@@ -166,7 +166,7 @@ Ein Administrator prüft das Video im **Admin Control Panel (ACP)**:
   * **Freischaltung (Status active)**:
     * Setzt `status = 'active'`, `movie_checked = current_datetime` und fügt das Video in die Tabelle `movies_online` ein. Erst hierdurch ist das Video auf den Frontend-Webseiten sichtbar.
     * **Freigabe-Schutz:** Ist ein verknüpfter Darsteller abgelehnt (`rejected`) oder unvollständig, blockiert `movie_checking.php` die Veröffentlichung automatisch. Sind alle Darsteller vollständig und stehen auf `under_review`, werden sie bei der Film-Freigabe automatisch auf `verified` gesetzt (Details siehe `@co-actor-verification-and-model-release.md`).
-  * **Ablehnung (Rejection)**: Der Admin wählt einen Ablehnungsgrund aus.
+  * **Ablehnung (Rejection)**: In der ACP v2.0 Prüfung (`MoviesCheckingController` / `#mc-reject-card`) sind beim Öffnen bereits eine passende Vorlage (`Ablehnungsgrund`) und ein vorformulierter Du-Form-Partnertext in `Nachricht / Begründung an den Partner *` über `aic_build_content_rejection_prefill()` vorausgefüllt (unter Berücksichtigung von BRAM-Treffern, aktiver Zielseite/`ec_site_get_policy_by_domain()`, fehlendem Darsteller, Datum > 12 Monate, fehlendem Ton, Laufzeit < 3 Min., kurzer Beschreibung, abgelehnten 18+ ID-Shots bzw. Standard-Fallback; inkl. 1-Klick-Übernahme `Ablehnungstext übernehmen ↓` im BRAM-Banner).
     * Der Status `released` wird auf `2` (abgelehnt) gesetzt.
     * Der Grund wird in der Tabelle `rejection_reason_movie_history` geloggt.
 * **Fehlersuche & Archivierung (`/gesperrte-Filme` & `/Filme-in-Planung`)**:

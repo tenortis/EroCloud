@@ -777,16 +777,66 @@ const App = {
     document.getElementById(submitBtnId)?.focus();
   },
 
+  applyAutoRejectionPrefill(prefix = 'mc', shouldScroll = false) {
+    const isAlbum = prefix === 'pac';
+    const form = document.getElementById(isAlbum ? 'pac-reject-form' : 'mc-reject-form');
+    const selectEl = document.getElementById(isAlbum ? 'pac-rejection-reason-select' : 'mc-rejection-reason-select');
+    const textarea = document.getElementById(isAlbum ? 'pac-rejection-text' : 'mc-rejection-text');
+    const cardEl = document.getElementById(isAlbum ? 'pac-reject-card' : 'mc-reject-card');
+    const tabBtn = document.getElementById(isAlbum ? 'tab-btn-pac-review' : 'tab-btn-review');
+
+    const autoReason = form?.dataset?.autoReason || 'free_text';
+    const autoText = form?.dataset?.autoText || '';
+
+    if (selectEl) {
+      const hasOption = Array.from(selectEl.options).some((o) => o.value === autoReason);
+      if (hasOption) {
+        selectEl.value = autoReason;
+      }
+    }
+    if (textarea && autoText !== '') {
+      textarea.value = autoText;
+    }
+    if (shouldScroll) {
+      tabBtn?.click();
+      cardEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      textarea?.focus();
+    }
+  },
+
+  scrollToContentReject(prefix = 'mc') {
+    const isAlbum = prefix === 'pac';
+    const tabBtn = document.getElementById(isAlbum ? 'tab-btn-pac-review' : 'tab-btn-review');
+    const selectEl = document.getElementById(isAlbum ? 'pac-rejection-reason-select' : 'mc-rejection-reason-select');
+    const textarea = document.getElementById(isAlbum ? 'pac-rejection-text' : 'mc-rejection-text');
+    const cardEl = document.getElementById(isAlbum ? 'pac-reject-card' : 'mc-reject-card');
+
+    tabBtn?.click();
+    if ((selectEl && selectEl.value === '0') || (textarea && textarea.value.trim() === '')) {
+      this.applyAutoRejectionPrefill(prefix, false);
+    }
+    cardEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    textarea?.focus();
+  },
+
   onMovieRejectionReasonChange(selectEl) {
     if (!selectEl) return;
     const opt = selectEl.options[selectEl.selectedIndex];
     const longText = opt ? (opt.getAttribute('data-long-text') || '') : '';
     const textarea = document.getElementById('mc-rejection-text');
+    const form = document.getElementById('mc-reject-form');
     if (textarea) {
-      if (selectEl.value === 'free_text' && longText === '') {
-        textarea.focus();
-      } else {
+      if (longText !== '') {
         textarea.value = longText;
+      } else if (selectEl.value === 'free_text') {
+        const autoText = form?.dataset?.autoText || '';
+        if (autoText !== '' && (form?.dataset?.autoReason || '') === 'free_text') {
+          textarea.value = autoText;
+        } else {
+          textarea.focus();
+        }
+      } else {
+        textarea.value = '';
       }
     }
   },
@@ -1379,11 +1429,19 @@ const App = {
     const opt = selectEl.options[selectEl.selectedIndex];
     const longText = opt ? (opt.getAttribute('data-long-text') || '') : '';
     const textarea = document.getElementById('pac-rejection-text');
+    const form = document.getElementById('pac-reject-form');
     if (textarea) {
-      if (selectEl.value === 'free_text' && longText === '') {
-        textarea.focus();
-      } else {
+      if (longText !== '') {
         textarea.value = longText;
+      } else if (selectEl.value === 'free_text') {
+        const autoText = form?.dataset?.autoText || '';
+        if (autoText !== '' && (form?.dataset?.autoReason || '') === 'free_text') {
+          textarea.value = autoText;
+        } else {
+          textarea.focus();
+        }
+      } else {
+        textarea.value = '';
       }
     }
   },
@@ -1862,6 +1920,25 @@ const App = {
             </div>
           `;
         }
+      }
+
+      if (data.rejection_prefill) {
+        const rp = data.rejection_prefill;
+        const pacForm = document.getElementById('pac-reject-form');
+        if (pacForm) {
+          pacForm.dataset.autoReason = String(rp.reason_code || 'free_text');
+          pacForm.dataset.autoText = String(rp.reason_text || '');
+        }
+        const pacRejectBtn = document.getElementById('pac-top-bram-reject-btn');
+        if (pacRejectBtn) {
+          pacRejectBtn.className = `btn btn-sm ${cStatus === 'violation' ? 'btn-danger' : 'btn-warning text-dark'} fw-semibold ${cStatus === 'ok' ? 'd-none' : ''}`;
+        }
+        const pacBadge = document.getElementById('pac-reject-prefill-badge');
+        if (pacBadge && rp.summary_badge) {
+          pacBadge.className = `badge ${rp.is_auto_detected ? 'bg-warning text-dark' : 'bg-light text-muted border'}`;
+          pacBadge.innerHTML = `<i class="bi ${rp.is_auto_detected ? 'bi-magic' : 'bi-card-text'} me-1"></i>${this.escapeHtml(String(rp.summary_badge))}`;
+        }
+        this.applyAutoRejectionPrefill('pac', false);
       }
     } catch (err) {
       this.toast('Verbindungsfehler: ' + err.message, 'danger');

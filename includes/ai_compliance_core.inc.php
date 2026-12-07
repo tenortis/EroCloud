@@ -2301,3 +2301,417 @@ function aic_get_movie_bram_and_ai_tabs_data($real_movie_id, $movie_data = array
     );
 }
 
+/**
+ * Formatiert erkannte Compliance-Fundstellen einer Kategorie fuer Partner leserlich auf Deutsch
+ * (dedupliziert Begriffe und benennt deren Fundorte inkl. optionalem Audio-Zeitstempel).
+ *
+ * @param array<int, array<string, mixed>> $items
+ */
+function aic_format_violation_terms_for_partner(array $items): string
+{
+    if (empty($items)) {
+        return '';
+    }
+
+    $sourceMap = array(
+        'title'       => 'Titel',
+        'description' => 'Beschreibung',
+        'meta'        => 'SEO-Texte',
+        'transcript'  => 'Video-Audio',
+    );
+
+    $grouped = array();
+    foreach ($items as $v) {
+        if (!is_array($v)) {
+            continue;
+        }
+        $termRaw = trim(aic_utf8((string)($v['matched_term'] ?? $v['matched_quote'] ?? '')));
+        if ($termRaw === '') {
+            continue;
+        }
+        $normKey = function_exists('mb_strtolower')
+            ? mb_strtolower($termRaw, 'UTF-8')
+            : strtolower($termRaw);
+
+        if (!isset($grouped[$normKey])) {
+            $grouped[$normKey] = array(
+                'term'    => $termRaw,
+                'sources' => array(),
+            );
+        }
+
+        $srcKey   = strtolower(trim((string)($v['source'] ?? '')));
+        $srcLabel = $sourceMap[$srcKey] ?? trim(aic_utf8((string)($v['source_label'] ?? 'Text')));
+        $ts       = trim(aic_utf8((string)($v['timestamp'] ?? '')));
+        if ($srcKey === 'transcript' && $ts !== '' && $ts !== '-' && $ts !== 'Gesamttext') {
+            $tsShort  = preg_replace('/\s*-\s*.*$/', '', $ts);
+            $srcLabel .= ' @ ' . ($tsShort !== '' ? $tsShort : $ts);
+        }
+
+        if ($srcLabel !== '' && !in_array($srcLabel, $grouped[$normKey]['sources'], true)) {
+            $grouped[$normKey]['sources'][] = $srcLabel;
+        }
+    }
+
+    $parts = array();
+    $count = 0;
+    foreach ($grouped as $entry) {
+        $count++;
+        if ($count > 4) {
+            break;
+        }
+        $locStr  = !empty($entry['sources']) ? (' (' . implode(', ', $entry['sources']) . ')') : '';
+        $parts[] = '„' . $entry['term'] . '“' . $locStr;
+    }
+
+    return implode(', ', $parts);
+}
+
+/**
+ * Erstellt automatisch einen passenden Ablehnungsgrund (`reason_code`) sowie eine
+ * hoefliche, sofort versendbare Partner-Nachricht in Du-Form fuer #mc-reject-card / #pac-reject-card.
+ *
+ * @param array<string, mixed> $ctx
+ * @return array{
+ *   is_auto_detected: bool,
+ *   reason_code: string,
+ *   reason_text: string,
+ *   summary_badge: string
+ * }
+ */
+function aic_build_content_rejection_prefill(array $ctx): array
+{
+    $contentType = ((string)($ctx['content_type'] ?? 'movie') === 'photo_album') ? 'photo_album' : 'movie';
+    $isAlbum     = ($contentType === 'photo_album');
+
+    $description        = trim(strip_tags(aic_utf8((string)($ctx['description'] ?? ''))));
+    $violations         = is_array($ctx['violations'] ?? null) ? $ctx['violations'] : array();
+    $visibleWebsite     = trim(aic_utf8((string)($ctx['visible_for_website'] ?? '')));
+    $sitePolicy         = is_array($ctx['site_policy'] ?? null) ? $ctx['site_policy'] : array();
+    $selectedCategories = is_array($ctx['selected_categories'] ?? null) ? $ctx['selected_categories'] : array();
+
+    $cleanCats = array();
+    foreach ($selectedCategories as $c) {
+        $cStr = strtolower(trim((string)$c));
+        if ($cStr !== '') {
+            $cleanCats[] = $cStr;
+        }
+    }
+
+    $isPublic     = !empty($sitePolicy['is_public']) || $visibleWebsite === '' || strcasecmp($visibleWebsite, 'public') === 0;
+    $hasCc        = array_key_exists('has_creditcard', $sitePolicy) ? !empty($sitePolicy['has_creditcard']) : true;
+    $hasPsc       = array_key_exists('has_paysafecard', $sitePolicy) ? !empty($sitePolicy['has_paysafecard']) : true;
+    $allowPoppers = !empty($sitePolicy['allow_poppers']);
+    $allowKvNs    = !empty($sitePolicy['allow_kv_ns']);
+
+    $actorExists       = array_key_exists('actor_exists', $ctx) ? !empty($ctx['actor_exists']) : true;
+    $onlineAtTooFar    = !empty($ctx['online_at_too_far']);
+    $onlineAtDisplay   = trim(aic_utf8((string)($ctx['online_at_display'] ?? '')));
+    $maxOnlineAtDe     = trim(aic_utf8((string)($ctx['max_online_at_de'] ?? '')));
+    $playtimeSec       = abs((int)($ctx['playtime_seconds'] ?? 0));
+    $isTrailer         = !empty($ctx['is_trailer']);
+    $subtitleStatus    = abs((int)($ctx['subtitle_status'] ?? 0));
+    $rejectedPhotos    = abs((int)($ctx['rejected_photos'] ?? 0));
+    $rejectedPerfRaw   = is_array($ctx['rejected_performers'] ?? null) ? $ctx['rejected_performers'] : array();
+
+    $buckets = array(
+        '1.1'        => array(),
+        '1.2'        => array(),
+        '1.3'        => array(),
+        '1.4'        => array(),
+        '1.5'        => array(),
+        '1.6'        => array(),
+        '2.1b'       => array(),
+        '2.1_pop'    => array(),
+        '2.1_hyp'    => array(),
+        '2.1_kvns'   => array(),
+        '2.2a'       => array(),
+        '2.2'        => array(),
+        '2.3'        => array(),
+        '2.4'        => array(),
+        'other'      => array(),
+    );
+
+    $hypnoseTerms = array('hypnose', 'hypnotisiert', 'hypnotized', 'mind control', 'willenlos');
+
+    foreach ($violations as $v) {
+        if (!is_array($v)) {
+            continue;
+        }
+        $catRaw = aic_utf8((string)($v['category'] ?? ''));
+        $catLow = function_exists('mb_strtolower') ? mb_strtolower($catRaw, 'UTF-8') : strtolower($catRaw);
+        $term   = trim(aic_utf8((string)($v['matched_term'] ?? $v['matched_quote'] ?? '')));
+        $tLow   = function_exists('mb_strtolower') ? mb_strtolower($term, 'UTF-8') : strtolower($term);
+
+        if (strpos($catRaw, '1.1') !== false || strpos($catLow, 'minderjährig') !== false || strpos($catLow, 'age-play') !== false) {
+            $buckets['1.1'][] = $v;
+        } elseif (strpos($catRaw, '1.2') !== false || strpos($catLow, 'einvernehmlichkeit') !== false) {
+            $buckets['1.2'][] = $v;
+        } elseif (strpos($catRaw, '1.3') !== false || strpos($catLow, 'bewusstlosigkeit') !== false) {
+            $buckets['1.3'][] = $v;
+        } elseif (strpos($catRaw, '1.4') !== false || strpos($catLow, 'blutsverwandtschaft') !== false || strpos($catLow, 'inzest') !== false) {
+            $buckets['1.4'][] = $v;
+        } elseif (strpos($catRaw, '1.5') !== false || strpos($catLow, 'atemkontrolle') !== false || strpos($catLow, 'extreme gewalt') !== false) {
+            $buckets['1.5'][] = $v;
+        } elseif (strpos($catRaw, '1.6') !== false || strpos($catLow, 'tierpornografie') !== false || strpos($catLow, 'zoophilie') !== false) {
+            $buckets['1.6'][] = $v;
+        } elseif (strpos($catRaw, '2.1b') !== false || strpos($catLow, 'cannabis') !== false || strpos($catLow, 'kiffen') !== false) {
+            $buckets['2.1b'][] = $v;
+        } elseif (strpos($catRaw, '2.1') !== false || strpos($catLow, 'poppers') !== false || strpos($catLow, 'kaviar') !== false || strpos($catLow, 'natursekt') !== false || strpos($catLow, 'hypnose') !== false) {
+            if ($tLow === 'poppers' || strpos($tLow, 'popper') !== false) {
+                $buckets['2.1_pop'][] = $v;
+            } elseif (in_array($tLow, $hypnoseTerms, true)) {
+                $buckets['2.1_hyp'][] = $v;
+            } else {
+                $buckets['2.1_kvns'][] = $v;
+            }
+        } elseif (strpos($catRaw, '2.2a') !== false || strpos($catLow, 'teenager') !== false) {
+            $buckets['2.2a'][] = $v;
+        } elseif (strpos($catRaw, '2.2') !== false || strpos($catLow, 'stief-') !== false) {
+            $buckets['2.2'][] = $v;
+        } elseif (strpos($catRaw, '2.3') !== false || strpos($catLow, 'bdsm') !== false) {
+            $buckets['2.3'][] = $v;
+        } elseif (strpos($catRaw, '2.4') !== false || strpos($catLow, 'abwerbung') !== false || strpos($catLow, 'konkurrenz') !== false || strpos($catLow, 'escort') !== false) {
+            $buckets['2.4'][] = $v;
+        } else {
+            $buckets['other'][] = $v;
+        }
+    }
+
+    $policyBullets = array();
+    $hasHardBlock  = false;
+
+    if (!empty($buckets['1.1'])) {
+        $hasHardBlock    = true;
+        $terms           = aic_format_violation_terms_for_partner($buckets['1.1']);
+        $policyBullets[] = '- Altersbezug / Minderjährigkeit' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            . ': Jede dargestellte Person muss zum Zeitpunkt der Aufnahme nachweislich mindestens 18 Jahre alt gewesen sein. Begriffe, Altersangaben, Rückblicke auf Jugend-/Teenagerzeiten oder Rollenspiele mit Minderjährigkeitsbezug sind gesetzlich und nach den Zahlungsanbieter-Richtlinien strengstens verboten.';
+    }
+    if (!empty($buckets['1.2'])) {
+        $hasHardBlock    = true;
+        $terms           = aic_format_violation_terms_for_partner($buckets['1.2']);
+        $policyBullets[] = '- Fehlende Einvernehmlichkeit / Zwang' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            . ': Darstellungen oder Formulierungen zu Zwang, Nötigung, Erpressung oder sexuellen Handlungen gegen den Willen – auch als fiktives Rollenspiel – sind strengstens verboten.';
+    }
+    if (!empty($buckets['1.3'])) {
+        $hasHardBlock    = true;
+        $terms           = aic_format_violation_terms_for_partner($buckets['1.3']);
+        $policyBullets[] = '- Bewusstlosigkeit / Schlaf / Betäubung' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            . ': Inhalte rund um Schlaf, Ohnmacht, Vollrausch oder K.O.-Mittel, bei denen keine aktive Einwilligung möglich ist, sind strengstens verboten.';
+    }
+    if (!empty($buckets['1.4'])) {
+        $hasHardBlock    = true;
+        $terms           = aic_format_violation_terms_for_partner($buckets['1.4']);
+        $policyBullets[] = '- Blutsverwandtschaft / Inzest' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            . ': Jegliche Behauptung oder Andeutung sexueller Handlungen zwischen Blutsverwandten ist nach den Zahlungsanbieter- und Plattform-Richtlinien nicht zulässig.';
+    }
+    $hasBreathCat = in_array('breath_control', $cleanCats, true);
+    if (!empty($buckets['1.5']) || $hasBreathCat) {
+        $hasHardBlock    = true;
+        $terms           = aic_format_violation_terms_for_partner($buckets['1.5']);
+        $hint            = $terms !== '' ? ('gefunden: ' . $terms) : 'Kategorie „Atemkontrolle“ gewählt';
+        $policyBullets[] = '- Gewalt / Waffen / Atemkontrolle (' . $hint . ')'
+            . ': Darstellungen oder Begriffe zu Blut, Verletzungen, Waffen, Folter, Ersticken oder Atemkontrolle/Würgen sind aufgrund der Sicherheits- und Zahlungsanbieter-Richtlinien nicht zulässig.';
+    }
+    if (!empty($buckets['1.6'])) {
+        $hasHardBlock    = true;
+        $terms           = aic_format_violation_terms_for_partner($buckets['1.6']);
+        $policyBullets[] = '- Tierbezug' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            . ': Jeglicher sexuelle Bezug zu Tieren ist gesetzlich (§ 184a StGB) und auf unserer Plattform strengstens verboten.';
+    }
+    if (!empty($buckets['2.1b'])) {
+        $terms = aic_format_violation_terms_for_partner($buckets['2.1b']);
+        if ($hasCc || $hasPsc || $isPublic || $isAlbum) {
+            $policyBullets[] = '- Cannabis / Rauschmittel' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+                . ': Trotz der Teil-Legalisierung in Deutschland stufen Kreditkartenanbieter (Visa/Mastercard) und Paysafecard Cannabis, Joints und Aufforderungen zum Kiffen im Erotik-Bereich weiterhin strikt als verbotene Drogen-Inhalte ein. Zudem darf auf dem öffentlichen FSK16-Vorschaubild niemals ein Joint oder Konsum zu sehen sein (Jugendschutz / gesetzliches Werbeverbot).';
+        } else {
+            $policyBullets[] = '- Cannabis / Jugendschutz-Hinweis' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+                . ': Bitte stelle sicher, dass auf dem öffentlichen FSK16-Vorschaubild kein Joint oder Konsum sichtbar ist (gesetzliches Werbeverbot / Jugendschutz) und keinerlei Bezug zu Willenlosigkeit oder Verkauf/Versand besteht.';
+        }
+    }
+
+    $hasPoppersCat = in_array('poppers', $cleanCats, true);
+    if ((!empty($buckets['2.1_pop']) || $hasPoppersCat) && ($isAlbum || !$allowPoppers)) {
+        $terms = aic_format_violation_terms_for_partner($buckets['2.1_pop']);
+        $hintParts = array();
+        if ($terms !== '') {
+            $hintParts[] = 'gefunden: ' . $terms;
+        }
+        if ($hasPoppersCat) {
+            $hintParts[] = 'Kategorie „Poppers“ gewählt';
+        }
+        $hint = !empty($hintParts) ? (' (' . implode('; ', $hintParts) . ')') : '';
+        $policyBullets[] = '- Poppers' . $hint
+            . ': Auf der gewählten Webseite sind Zahlungsarten aktiv (Kreditkarte / Paysafecard), bei denen Poppers weder im Inhalt gezeigt noch in Titel, Beschreibung, SEO-Texten oder im gesprochenen Audio vorkommen dürfen.';
+    }
+
+    if (!empty($buckets['2.1_hyp']) && ($hasCc || $isPublic || $isAlbum)) {
+        $terms           = aic_format_violation_terms_for_partner($buckets['2.1_hyp']);
+        $policyBullets[] = '- Hypnose / Mind-Control' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            . ': Hypnose- und Willenlosigkeits-Themen sind aufgrund der Kreditkarten-Richtlinien auf Webseiten mit aktiver Kreditkartenabrechnung nicht zulässig.';
+    }
+
+    $hasKvNsCat = (in_array('kaviar', $cleanCats, true) || in_array('golden_showers', $cleanCats, true));
+    if ((!empty($buckets['2.1_kvns']) || $hasKvNsCat) && ($isAlbum || !$allowKvNs)) {
+        $terms = aic_format_violation_terms_for_partner($buckets['2.1_kvns']);
+        $hintParts = array();
+        if ($terms !== '') {
+            $hintParts[] = 'gefunden: ' . $terms;
+        }
+        if ($hasKvNsCat) {
+            $hintParts[] = 'Kategorie KV/NS gewählt';
+        }
+        $hint = !empty($hintParts) ? (' (' . implode('; ', $hintParts) . ')') : '';
+        $policyBullets[] = '- KV / NS' . $hint
+            . ': Inhalte und Begriffe zu Kaviar (KV) oder Natursekt (NS) sind aufgrund der Kreditkarten-Richtlinien (Visa/Mastercard) auf Webseiten mit aktiver Kreditkartenabrechnung nicht zulässig.';
+    }
+
+    if (!empty($buckets['2.2a'])) {
+        $terms           = aic_format_violation_terms_for_partner($buckets['2.2a']);
+        $policyBullets[] = '- Alters-Formulierung „Teenager / Teenie“' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            . ': Der Begriff „Teenager“ umfasst auch Minderjährige (13–19 Jahre) und wird von Zahlungsanbietern beanstandet. Bitte ersetze ihn durch „junge Frau“ oder „junge Erwachsene“ (vorausgesetzt, alle gezeigten Personen waren zum Aufnahmezeitpunkt nachweislich mindestens 18 Jahre alt).';
+    }
+    if (!empty($buckets['2.2'])) {
+        $terms           = aic_format_violation_terms_for_partner($buckets['2.2']);
+        $policyBullets[] = '- Rollenspiel- / Alters-Grauzone' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            . ': Diese Begriffe werden von den Zahlungsanbietern streng geprüft. Bitte entschärfe Titel, Beschreibung und SEO-Texte so, dass keinerlei Eindruck von Minderjährigkeit oder echter Blutsverwandtschaft entsteht.';
+    }
+    if (!empty($buckets['2.3'])) {
+        $terms           = aic_format_violation_terms_for_partner($buckets['2.3']);
+        $policyBullets[] = '- Harte BDSM-Formulierungen' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            . ': Bitte entschärfe extreme Gewalt- oder Zwangsbegriffe in Titel und Beschreibung, damit die Einvernehmlichkeit unter Erwachsenen eindeutig erkennbar bleibt.';
+    }
+    if (!empty($buckets['2.4'])) {
+        $terms           = aic_format_violation_terms_for_partner($buckets['2.4']);
+        $policyBullets[] = '- Unerlaubte Fremdwerbung / externe Zahlung / Offline-Treffen' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            . ': Verweise auf fremde Plattformen, externe Bezahldienste, Messenger oder reale Treffen sind laut unseren Nutzungsbedingungen in Titel, Beschreibung und Inhalt nicht gestattet. Bitte entferne diese Angaben.';
+    }
+    if (!empty($buckets['other'])) {
+        $terms           = aic_format_violation_terms_for_partner($buckets['other']);
+        $firstReason     = trim(aic_utf8((string)($buckets['other'][0]['reason'] ?? '')));
+        $policyBullets[] = '- Prüfhinweis' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            . ': ' . ($firstReason !== '' ? $firstReason : 'Bitte überprüfe diese Stelle auf Konformität mit unseren Nutzungsbedingungen und den Zahlungsanbieter-Richtlinien.');
+    }
+
+    if (!empty($rejectedPerfRaw)) {
+        $perfNames = array();
+        foreach ($rejectedPerfRaw as $rp) {
+            if (is_array($rp)) {
+                $nm = trim(aic_utf8((string)($rp['name'] ?? $rp['display_name'] ?? '')));
+                if ($nm !== '') {
+                    $perfNames[] = $nm;
+                }
+            } else {
+                $nm = trim(aic_utf8((string)$rp));
+                if ($nm !== '') {
+                    $perfNames[] = $nm;
+                }
+            }
+        }
+        $perfLabel       = !empty($perfNames) ? (' (' . implode(', ', array_unique($perfNames)) . ')') : '';
+        $policyBullets[] = '- 18+ Mitwirkenden- / ID-Shot-Nachweis' . $perfLabel
+            . ': Der hinterlegte Alters- bzw. Mitwirkenden-Nachweis wurde abgelehnt. Bitte aktualisiere den ID-Shot im Bereich „Drehpartner & ID-Check“ und reiche den Inhalt danach erneut ein.';
+    }
+
+    if (!empty($policyBullets)) {
+        if ($isAlbum && $rejectedPhotos > 0) {
+            $policyBullets[] = "- Abgelehnte Einzelfotos: Zudem musste(n) {$rejectedPhotos} Foto(s) in diesem Album abgelehnt werden. Bitte entferne oder ersetze die markierten Aufnahmen.";
+        }
+        if (!$actorExists) {
+            $policyBullets[] = '- Fehlendes Darsteller-Profil: Bitte ordne zusätzlich noch ein gültiges Darsteller-Profil zu.';
+        }
+        if ($onlineAtTooFar) {
+            $policyBullets[] = '- Veröffentlichungsdatum: Das geplante Datum liegt mehr als 12 Monate in der Zukunft (maximal zulässig' . ($maxOnlineAtDe !== '' ? ' bis ' . $maxOnlineAtDe : '') . '). Bitte passe das Datum entsprechend an.';
+        }
+        if (!$isAlbum && $subtitleStatus === 3) {
+            $policyBullets[] = '- Fehlende Tonspur: Dein Film besitzt derzeit keine Tonspur. Bitte lade bei einer Neu-Einreichung eine Version mit Ton hoch.';
+        }
+
+        if ($isAlbum) {
+            $intro = 'Dein Fotoalbum kann in dieser Form leider nicht freigegeben werden, da folgende Punkte gegen die Zahlungsanbieter-Richtlinien bzw. unsere Nutzungsbedingungen verstoßen:';
+        } elseif (!$isPublic && $visibleWebsite !== '') {
+            $intro = "Dein Film kann für die gewählte Webseite ({$visibleWebsite}) in dieser Form leider nicht freigegeben werden, da folgende Punkte gegen die Richtlinien der aktiven Zahlungsanbieter bzw. unsere Nutzungsbedingungen verstoßen:";
+        } else {
+            $intro = 'Dein Film kann in dieser Form leider nicht freigegeben werden, da folgende Punkte gegen die Zahlungsanbieter-Richtlinien bzw. unsere Nutzungsbedingungen verstoßen:';
+        }
+
+        $outro = $hasHardBlock
+            ? 'Inhalte mit diesen Verstößen dürfen auf unserer Plattform nicht veröffentlicht werden. Sofern lediglich ein missverständlicher Begriff im Text gewählt wurde, korrigiere bitte alle Texte und Metadaten vollständig.'
+            : 'Bitte passe die betroffenen Inhalte, Texte, SEO-Angaben und Vorschaubilder entsprechend an (bzw. reiche solche Themen nicht für Webseiten mit Kreditkarten- oder Paysafecard-Abrechnung ein).';
+
+        return array(
+            'is_auto_detected' => true,
+            'reason_code'      => $isAlbum ? 'free_text' : 'violation_of_conditions_of_use',
+            'reason_text'      => $intro . "\n\n" . implode("\n", $policyBullets) . "\n\n" . $outro,
+            'summary_badge'    => 'Automatisch aus Compliance- & Website-Prüfung vorformuliert',
+        );
+    }
+
+    if (!$actorExists) {
+        return array(
+            'is_auto_detected' => true,
+            'reason_code'      => $isAlbum ? 'free_text' : 'no_actor_selected',
+            'reason_text'      => 'Deinem ' . ($isAlbum ? 'Fotoalbum' : 'Film') . ' ist aktuell kein gültiges Darsteller-Profil zugeordnet. Bitte wähle das passende Darsteller-Profil aus und reiche ' . ($isAlbum ? 'es' : 'ihn') . ' danach erneut zur Prüfung ein.',
+            'summary_badge'    => 'Automatisch erkannt: Kein Darsteller-Profil zugeordnet',
+        );
+    }
+
+    if ($onlineAtTooFar) {
+        $datePart = ($onlineAtDisplay !== '' && $onlineAtDisplay !== '-') ? " ({$onlineAtDisplay})" : '';
+        $maxPart  = $maxOnlineAtDe !== '' ? " (spätestens bis {$maxOnlineAtDe})" : '';
+        return array(
+            'is_auto_detected' => true,
+            'reason_code'      => 'online_at_too_far',
+            'reason_text'      => "Das gewählte Veröffentlichungsdatum{$datePart} liegt zu weit in der Zukunft. Eine Vorausplanung ist maximal 12 Monate im Voraus möglich{$maxPart}. Bitte passe das Datum an und reiche " . ($isAlbum ? 'das Fotoalbum' : 'den Film') . ' erneut ein.',
+            'summary_badge'    => 'Automatisch erkannt: Datum > 12 Monate in der Zukunft',
+        );
+    }
+
+    if ($isAlbum && $rejectedPhotos > 0) {
+        return array(
+            'is_auto_detected' => true,
+            'reason_code'      => 'photo_rejected',
+            'reason_text'      => "In deinem Fotoalbum musste(n) leider {$rejectedPhotos} Foto(s) abgelehnt werden. Bitte prüfe die markierten Aufnahmen, entferne oder ersetze die abgelehnten Fotos und reiche das Album anschließend erneut ein.",
+            'summary_badge'    => "Automatisch erkannt: {$rejectedPhotos} Foto(s) abgelehnt",
+        );
+    }
+
+    if (!$isAlbum && $subtitleStatus === 3) {
+        return array(
+            'is_auto_detected' => true,
+            'reason_code'      => 'movie_without_sound',
+            'reason_text'      => 'Dein Film hat leider keine Tonspur. Bitte prüfe deine Videodatei und lade den Film mit Ton erneut hoch.',
+            'summary_badge'    => 'Automatisch erkannt: Keine Tonspur vorhanden',
+        );
+    }
+
+    if (!$isAlbum && !$isTrailer && $playtimeSec > 0 && $playtimeSec < 180) {
+        return array(
+            'is_auto_detected' => true,
+            'reason_code'      => 'duration_to_short',
+            'reason_text'      => 'Dein Vollfilm ist leider zu kurz. Ein regulärer Film sollte mindestens eine Laufzeit von 3 Minuten haben (kürere Clips können nur als Trailer gekennzeichnet werden).',
+            'summary_badge'    => 'Automatisch erkannt: Laufzeit unter 3 Minuten',
+        );
+    }
+
+    $descLen = function_exists('mb_strlen') ? mb_strlen($description, 'UTF-8') : strlen($description);
+    if ($descLen < 40) {
+        return array(
+            'is_auto_detected' => true,
+            'reason_code'      => 'description_to_short',
+            'reason_text'      => 'Bitte gib einen aussagekräftigen Titel und eine ausführliche Beschreibung zu deinem ' . ($isAlbum ? 'Fotoalbum' : 'Film') . ' an. Achte dabei bitte auch auf Groß- und Kleinschreibung sowie korrekte Rechtschreibung.',
+            'summary_badge'    => 'Automatisch erkannt: Beschreibung sehr kurz',
+        );
+    }
+
+    return array(
+        'is_auto_detected' => false,
+        'reason_code'      => 'free_text',
+        'reason_text'      => $isAlbum
+            ? 'Dein Fotoalbum konnte leider noch nicht freigegeben werden. Bitte überprüfe noch einmal Titel, Beschreibung, Kategorien sowie dein FSK16-Vorschaubild (jugendschutzkonform, ohne Nacktheit oder Genitalien) und reiche das Album nach der Anpassung erneut zur Prüfung ein.'
+            : 'Dein Film konnte leider noch nicht freigegeben werden. Bitte überprüfe noch einmal Titel, Beschreibung, Kategorien sowie dein FSK16-Vorschaubild (jugendschutzkonform, ohne Nacktheit, Genitalien oder verbotene Inhalte) und reiche den Film nach der Anpassung erneut zur Prüfung ein.',
+        'summary_badge'    => 'Standard-Vorlage vorausgefüllt (bei Bedarf Vorlage links wechseln)',
+    );
+}
+
+

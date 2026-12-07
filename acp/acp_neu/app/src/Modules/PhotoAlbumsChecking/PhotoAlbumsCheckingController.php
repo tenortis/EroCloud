@@ -563,6 +563,33 @@ final class PhotoAlbumsCheckingController
             'create_datetime'     => (string)($a->create_datetime ?? ''),
         ];
 
+        $rejectedPerformers = [];
+        foreach (($performersData['persons'] ?? []) as $perfItem) {
+            if (($perfItem['checked_status'] ?? '') === 'rejected') {
+                $rejectedPerformers[] = (string)($perfItem['display_name'] ?? $perfItem['name'] ?? 'Mitwirkende/r');
+            }
+        }
+        $rejectionPrefill = function_exists('aic_build_content_rejection_prefill')
+            ? aic_build_content_rejection_prefill([
+                'content_type'        => 'photo_album',
+                'title'               => $title,
+                'description'         => $description,
+                'violations'          => $aiData['violations'] ?? [],
+                'selected_categories' => $selectedSlaves,
+                'actor_exists'        => $currentActorExists,
+                'online_at_too_far'   => $onlineAtTooFar,
+                'online_at_display'   => $onlineAtDisplay,
+                'max_online_at_de'    => $maxOnlineAtDe,
+                'rejected_photos'     => $rejectedCount,
+                'rejected_performers' => $rejectedPerformers,
+            ])
+            : [
+                'is_auto_detected' => false,
+                'reason_code'      => 'free_text',
+                'reason_text'      => '',
+                'summary_badge'    => '',
+            ];
+
         return View::render('PhotoAlbumsChecking', 'detail', [
             'album'             => $albumData,
             'photos'            => $photos,
@@ -572,6 +599,7 @@ final class PhotoAlbumsCheckingController
             'categoriesByGroup' => $categoriesByGroup,
             'rejectionReasons'  => $rejectionReasons,
             'rejectionHistory'  => $rejectionHistory,
+            'rejectionPrefill'  => $rejectionPrefill,
             'performersData'    => $performersData,
             'aiData'            => $aiData,
             'employeeRule'      => (string)($_SESSION['employee_rule'] ?? ''),
@@ -1681,10 +1709,20 @@ final class PhotoAlbumsCheckingController
             'meta_description' => $metaDescToCheck,
         ], $env);
 
+        $rejectionPrefill = function_exists('aic_build_content_rejection_prefill')
+            ? aic_build_content_rejection_prefill([
+                'content_type' => 'photo_album',
+                'title'        => $titleToCheck,
+                'description'  => $descToCheck,
+                'violations'   => $aiData['violations'] ?? [],
+            ])
+            : null;
+
         Response::json([
-            'status'  => 'ok',
-            'message' => 'BRAM-Compliance-Prüfung wurde mit den aktuellen Album-Texten aktualisiert.',
-            'ai_data' => $aiData,
+            'status'           => 'ok',
+            'message'          => 'BRAM-Compliance-Prüfung wurde mit den aktuellen Album-Texten aktualisiert.',
+            'ai_data'          => $aiData,
+            'rejection_prefill'=> $rejectionPrefill,
         ]);
     }
 

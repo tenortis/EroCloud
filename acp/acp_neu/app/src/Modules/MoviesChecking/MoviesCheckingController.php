@@ -589,23 +589,49 @@ final class MoviesCheckingController
             'create_datetime'     => (string)($m->create_datetime ?? ''),
         ];
 
+        $currentSitePolicy  = $merchantDomainPolicies[$currentVisibleForWebsite] ?? ec_site_get_policy_by_domain($currentVisibleForWebsite);
+        $rejectedPerformers = [];
+        foreach (($performersData['persons'] ?? []) as $perfItem) {
+            if (($perfItem['checked_status'] ?? '') === 'rejected') {
+                $rejectedPerformers[] = (string)($perfItem['display_name'] ?? $perfItem['name'] ?? 'Mitwirkende/r');
+            }
+        }
+        $rejectionPrefill = aic_build_content_rejection_prefill([
+            'content_type'        => 'movie',
+            'title'               => $title,
+            'description'         => $description,
+            'violations'          => $aiData['violations'] ?? [],
+            'visible_for_website' => $currentVisibleForWebsite,
+            'site_policy'         => $currentSitePolicy,
+            'selected_categories' => $selectedSlaves,
+            'actor_exists'        => $currentActorExists,
+            'online_at_too_far'   => $onlineAtTooFar,
+            'online_at_display'   => $onlineAtDisplay,
+            'max_online_at_de'    => $maxOnlineAtDe,
+            'playtime_seconds'    => $playtimeSec,
+            'is_trailer'          => abs((int)($m->preview ?? 0)) === 1,
+            'subtitle_status'     => abs((int)($aiData['subtitle_status'] ?? 0)),
+            'rejected_performers' => $rejectedPerformers,
+        ]);
+
         return View::render('MoviesChecking', 'detail', [
-            'movie'            => $movieData,
-            'onlineInfo'       => $onlineInfo,
+            'movie'                  => $movieData,
+            'onlineInfo'             => $onlineInfo,
             'merchantActors'         => $merchantActors,
             'merchantDomains'        => $merchantDomains,
             'merchantDomainPolicies' => $merchantDomainPolicies,
             'categoriesByType'       => $categoriesByType,
-            'rejectionReasons' => $rejectionReasons,
-            'rejectionHistory' => $rejectionHistory,
-            'performersData'   => $performersData,
-            'aiData'           => $aiData,
-            'languages'        => self::LANGUAGE_LABELS,
-            'employeeRule'     => (string)($_SESSION['employee_rule'] ?? ''),
-            'queueTotal'       => count($queueIds),
-            'queuePosition'    => $queuePos !== false ? ($queuePos + 1) : 0,
-            'prevMovieId'      => $prevMovieId,
-            'nextMovieId'      => $nextMovieId,
+            'rejectionReasons'       => $rejectionReasons,
+            'rejectionHistory'       => $rejectionHistory,
+            'rejectionPrefill'       => $rejectionPrefill,
+            'performersData'         => $performersData,
+            'aiData'                 => $aiData,
+            'languages'              => self::LANGUAGE_LABELS,
+            'employeeRule'           => (string)($_SESSION['employee_rule'] ?? ''),
+            'queueTotal'             => count($queueIds),
+            'queuePosition'          => $queuePos !== false ? ($queuePos + 1) : 0,
+            'prevMovieId'            => $prevMovieId,
+            'nextMovieId'            => $nextMovieId,
         ]);
     }
 
@@ -1116,7 +1142,9 @@ final class MoviesCheckingController
                 $reasonShort = self::decodeText((string)$rObj->de_short);
             }
         }
-        if ($reasonShort === $reasonCode && $reasonCode === 'online_at_too_far') {
+        if ($reasonCode === 'free_text' || trim($reasonShort) === '*Freitext*') {
+            $reasonShort = 'Hinweis / Korrektur erforderlich';
+        } elseif ($reasonShort === $reasonCode && $reasonCode === 'online_at_too_far') {
             $reasonShort = 'Veröffentlichungsdatum zu weit in der Zukunft';
         }
 

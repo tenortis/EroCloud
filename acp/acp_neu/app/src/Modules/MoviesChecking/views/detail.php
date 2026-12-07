@@ -15,6 +15,7 @@ use App\Core\View;
 /** @var array<string, array<int, array<string, mixed>>> $categoriesByType */
 /** @var array<int, array<string, mixed>> $rejectionReasons */
 /** @var array<int, array<string, mixed>> $rejectionHistory */
+/** @var array<string, mixed> $rejectionPrefill */
 /** @var array<string, mixed> $performersData */
 /** @var array<string, mixed> $aiData */
 /** @var array<string, string> $languages */
@@ -64,12 +65,25 @@ $maxOnlineAtInput = (string)($movie['max_online_at_input'] ?? date('Y-m-d\T23:59
 $maxOnlineAtDe    = (string)($movie['max_online_at_de'] ?? date('d.m.Y', strtotime('+12 months')));
 $onlineAtDisplay  = (string)($movie['online_at_display'] ?? '-');
 $hasOnlineTooFarOpt = false;
+$hasFreeTextOpt     = false;
 foreach ($rejectionReasons as $rrCheck) {
-    if ((string)($rrCheck['id_name'] ?? '') === 'online_at_too_far') {
+    $rrId = (string)($rrCheck['id_name'] ?? '');
+    if ($rrId === 'online_at_too_far') {
         $hasOnlineTooFarOpt = true;
-        break;
+    } elseif ($rrId === 'free_text') {
+        $hasFreeTextOpt = true;
     }
 }
+$rejectionPrefill = is_array($rejectionPrefill ?? null) ? $rejectionPrefill : [
+    'is_auto_detected' => false,
+    'reason_code'      => 'free_text',
+    'reason_text'      => '',
+    'summary_badge'    => 'Standard-Vorlage vorausgefüllt (bei Bedarf Vorlage links wechseln)',
+];
+$prefillReasonCode = (string)($rejectionPrefill['reason_code'] ?? 'free_text');
+$prefillReasonText = (string)($rejectionPrefill['reason_text'] ?? '');
+$prefillBadgeText  = (string)($rejectionPrefill['summary_badge'] ?? '');
+$prefillIsAuto     = !empty($rejectionPrefill['is_auto_detected']);
 ?>
 
 <!-- ==========================================================================
@@ -105,7 +119,7 @@ foreach ($rejectionReasons as $rrCheck) {
       Nächster (#<?= $nextMovieId ?>) <i class="bi bi-chevron-right"></i>
     </a>
     <?php endif; ?>
-    <button type="button" class="btn btn-sm btn-outline-danger" onclick="document.getElementById('mc-reject-card')?.scrollIntoView({behavior:'smooth'})">
+    <button type="button" class="btn btn-sm btn-outline-danger" onclick="App.scrollToContentReject('mc')">
       <i class="bi bi-x-circle me-1"></i> Zum Ablehnen
     </button>
     <button type="button" class="btn btn-sm btn-kkc" onclick="document.getElementById('mc-submit-approve-btn')?.scrollIntoView({behavior:'smooth'})">
@@ -170,6 +184,12 @@ foreach ($rejectionReasons as $rrCheck) {
           <button type="button" class="btn btn-sm btn-outline-kkc bg-body" onclick="document.getElementById('tab-btn-bram')?.click()">
             Details (<?= count($violations) ?>) <i class="bi bi-arrow-right ms-1"></i>
           </button>
+          <?php if ($bramComp !== 'ok'): ?>
+          <button type="button" class="btn btn-sm <?= $bramComp === 'violation' ? 'btn-danger' : 'btn-warning text-dark' ?> fw-semibold"
+                  onclick="App.applyAutoRejectionPrefill('mc', true)">
+            <i class="bi bi-x-octagon me-1"></i> Ablehnungstext übernehmen &#x2193;
+          </button>
+          <?php endif; ?>
         </div>
       </div>
 
@@ -815,17 +835,27 @@ foreach ($rejectionReasons as $rrCheck) {
          FILM ABLEHNEN & BISHERIGE ABLEHNUNGS-HISTORIE
          ====================================================================== -->
     <div class="card-kkc border-danger mb-4" id="mc-reject-card">
-      <div class="card-kkc-header bg-danger bg-opacity-10">
+      <div class="card-kkc-header bg-danger bg-opacity-10 flex-wrap gap-2">
         <div class="card-title text-danger">
           <i class="bi bi-x-octagon-fill"></i>
           <span>Film ablehnen &amp; an Partner zurückweisen</span>
         </div>
-        <?php if (!empty($rejectionHistory)): ?>
-        <span class="badge bg-danger"><?= count($rejectionHistory) ?> frühere Ablehnung(en)</span>
-        <?php endif; ?>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <?php if ($prefillBadgeText !== ''): ?>
+          <span class="badge <?= $prefillIsAuto ? 'bg-warning text-dark' : 'bg-light text-muted border' ?>">
+            <i class="bi <?= $prefillIsAuto ? 'bi-magic' : 'bi-card-text' ?> me-1"></i><?= View::e($prefillBadgeText) ?>
+          </span>
+          <?php endif; ?>
+          <?php if (!empty($rejectionHistory)): ?>
+          <span class="badge bg-danger"><?= count($rejectionHistory) ?> frühere Ablehnung(en)</span>
+          <?php endif; ?>
+        </div>
       </div>
       <div class="card-kkc-body">
-        <form id="mc-reject-form" onsubmit="App.submitMovieReject(event)">
+        <form id="mc-reject-form"
+              data-auto-reason="<?= View::e($prefillReasonCode) ?>"
+              data-auto-text="<?= View::e($prefillReasonText) ?>"
+              onsubmit="App.submitMovieReject(event)">
           <input type="hidden" name="movie_id" value="<?= $movieId ?>">
           <div class="row g-3">
             <div class="col-md-5">
@@ -833,22 +863,51 @@ foreach ($rejectionReasons as $rrCheck) {
               <select name="rejection_reason" id="mc-rejection-reason-select" class="form-select form-select-sm"
                       onchange="App.onMovieRejectionReasonChange(this)">
                 <option value="0">-- Bitte Ablehnungsgrund wählen --</option>
-                <?php foreach ($rejectionReasons as $rr): ?>
-                <option value="<?= View::e((string)$rr['id_name']) ?>" data-long-text="<?= View::e((string)$rr['de_long']) ?>">
-                  <?= View::e((string)$rr['de_short']) ?>
+                <?php if (!$hasFreeTextOpt): ?>
+                <option value="free_text"
+                        data-long-text="<?= View::e($prefillReasonCode === 'free_text' ? $prefillReasonText : '') ?>"
+                        <?= $prefillReasonCode === 'free_text' ? 'selected' : '' ?>>
+                  Sonstiges / Mehrere Gründe (Freitext)
+                </option>
+                <?php endif; ?>
+                <?php foreach ($rejectionReasons as $rr):
+                    $rrIdName   = (string)$rr['id_name'];
+                    $rrLongText = trim((string)$rr['de_long']);
+                    if ($rrIdName === $prefillReasonCode) {
+                        $rrLongText = $prefillReasonText;
+                    } elseif ($rrIdName === 'violation_of_conditions_of_use' && ($rrLongText === '' || str_ends_with($rrLongText, ':'))) {
+                        $rrLongText = 'Dein Film kann in dieser Form leider nicht freigegeben werden, da Inhalte, Vorschaubilder oder Beschreibungen gegen unsere Nutzungsbedingungen bzw. die Richtlinien der Zahlungsanbieter verstoßen. Bitte überarbeite die entsprechenden Stellen und reiche den Film anschließend erneut ein.';
+                    }
+                    $rrShortLbl = ($rrIdName === 'free_text' || trim((string)$rr['de_short']) === '*Freitext*')
+                        ? 'Sonstiges / Mehrere Gründe (Freitext)'
+                        : (string)$rr['de_short'];
+                ?>
+                <option value="<?= View::e($rrIdName) ?>"
+                        data-long-text="<?= View::e($rrLongText) ?>"
+                        <?= $prefillReasonCode === $rrIdName ? 'selected' : '' ?>>
+                  <?= View::e($rrShortLbl) ?>
                 </option>
                 <?php endforeach; ?>
                 <?php if (!$hasOnlineTooFarOpt): ?>
-                <option value="online_at_too_far" data-long-text="Das gewählte Veröffentlichungsdatum liegt zu weit in der Zukunft. Eine Vorausplanung ist maximal 12 Monate im Voraus möglich. Bitte passe das Datum an (oder belasse den Film vorerst als Entwurf) und reiche ihn erneut ein.">
+                <?php $tooFarDefaultText = 'Das gewählte Veröffentlichungsdatum liegt zu weit in der Zukunft. Eine Vorausplanung ist maximal 12 Monate im Voraus möglich. Bitte passe das Datum an (oder belasse den Film vorerst als Entwurf) und reiche ihn erneut ein.'; ?>
+                <option value="online_at_too_far"
+                        data-long-text="<?= View::e($prefillReasonCode === 'online_at_too_far' ? $prefillReasonText : $tooFarDefaultText) ?>"
+                        <?= $prefillReasonCode === 'online_at_too_far' ? 'selected' : '' ?>>
                   Veröffentlichungsdatum zu weit in der Zukunft (max. 12 Monate)
                 </option>
                 <?php endif; ?>
               </select>
             </div>
             <div class="col-md-7">
-              <label class="form-label small fw-bold mb-1">Nachricht / Begründung an den Partner *</label>
-              <textarea name="rejection_text" id="mc-rejection-text" class="form-control form-control-sm" rows="3"
-                        placeholder="Wähle links eine Vorlage oder formuliere den genauen Ablehnungsgrund..."></textarea>
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label class="form-label small fw-bold mb-0">Nachricht / Begründung an den Partner *</label>
+                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none small"
+                        onclick="App.applyAutoRejectionPrefill('mc', false)">
+                  <i class="bi bi-magic me-1"></i>Vorschlag wiederherstellen
+                </button>
+              </div>
+              <textarea name="rejection_text" id="mc-rejection-text" class="form-control form-control-sm" rows="5"
+                        placeholder="Wähle links eine Vorlage oder formuliere den genauen Ablehnungsgrund..."><?= View::e($prefillReasonText) ?></textarea>
             </div>
             <div class="col-12 d-flex justify-content-end">
               <button type="submit" id="mc-submit-reject-btn" class="btn btn-danger btn-sm px-3 py-2 fw-bold">
