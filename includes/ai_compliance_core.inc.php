@@ -2302,8 +2302,270 @@ function aic_get_movie_bram_and_ai_tabs_data($real_movie_id, $movie_data = array
 }
 
 /**
+ * Bewertet vorhandene BRAM-Ergebnisse dynamisch anhand der Pay4Coins-Zahlungsarten
+ * und Shop-Kategorien der konkret gewaehlten Ziel-Webseite (`sites`).
+ * Gelb-Hinweise (`2.1`, `2.1b`), die wegen aktiver Zahlarten (Kreditkarte / Paysafecard)
+ * oder fehlender Shop-Kategorie auf der Ziel-Domain nicht zulaessig sind, werden
+ * auf ROT (`violation`, Score >= 90) hochgestuft.
+ *
+ * @param array<string, mixed> $aiData
+ * @param array<string, mixed> $sitePolicy
+ * @param array<int, string> $selectedCategories
+ * @return array<string, mixed>
+ */
+function aic_evaluate_movie_site_bram(array $aiData, array $sitePolicy, array $selectedCategories = array()): array
+{
+    $domain       = trim(aic_utf8((string)($sitePolicy['domain'] ?? 'public')));
+    $isPublic     = !empty($sitePolicy['is_public']) || $domain === '' || strcasecmp($domain, 'public') === 0;
+    $synced       = !empty($sitePolicy['synced']);
+    $hasCc        = !empty($sitePolicy['has_creditcard']);
+    $hasPsc       = !empty($sitePolicy['has_paysafecard']);
+    $allowPoppers = !empty($sitePolicy['allow_poppers']);
+    $allowKvNs    = !empty($sitePolicy['allow_kv_ns']);
+
+    $activePayList = array();
+    if ($hasCc) {
+        $activePayList[] = 'Kreditkarte';
+    }
+    if ($hasPsc) {
+        $activePayList[] = 'Paysafecard';
+    }
+    $activePayStr = implode(' & ', $activePayList);
+
+    $rawViolations = array();
+    $hadTextViolKey = array_key_exists('text_violations', $aiData);
+    if (isset($aiData['violations']) && is_array($aiData['violations'])) {
+        $rawViolations = $aiData['violations'];
+    } elseif ($hadTextViolKey && is_array($aiData['text_violations'])) {
+        $rawViolations = $aiData['text_violations'];
+    }
+
+    $hypnoseTerms    = array('hypnose', 'hypnotisiert', 'hypnotized', 'mind control', 'willenlos');
+    $newViolations   = array();
+    $escalatedTopics = array();
+    $hasBreathHit    = false;
+    $hasPoppersHit   = false;
+    $hasKvNsHit      = false;
+
+    foreach ($rawViolations as $v) {
+        if (!is_array($v)) {
+            continue;
+        }
+
+        $catRaw = aic_utf8((string)($v['category'] ?? ''));
+        $catLow = function_exists('mb_strtolower') ? mb_strtolower($catRaw, 'UTF-8') : strtolower($catRaw);
+        $term   = trim(aic_utf8((string)($v['matched_term'] ?? $v['matched_quote'] ?? $v['term'] ?? '')));
+        $tLow   = function_exists('mb_strtolower') ? mb_strtolower($term, 'UTF-8') : strtolower($term);
+
+        if (strpos($catRaw, '1.5') !== false || strpos($catLow, 'atemkontrolle') !== false) {
+            $hasBreathHit = true;
+        }
+
+        if (strpos($catRaw, '2.1b') !== false || strpos($catLow, 'cannabis') !== false || strpos($catLow, 'kiffen') !== false) {
+            if ($isPublic || !$synced || $hasCc || $hasPsc) {
+                $v['severity']       = 'violation';
+                $v['site_escalated'] = true;
+                if ($isPublic) {
+                    $v['category'] = '2.1b Cannabis / Kiffen / Joint (ROT: Nicht auf „public“ zulässig!)';
+                } elseif (!$synced) {
+                    $v['category'] = "2.1b Cannabis / Kiffen / Joint (ROT: {$domain} noch nicht mit Pay4Coins synchronisiert!)";
+                } else {
+                    $v['category'] = "2.1b Cannabis / Kiffen / Joint (ROT: Verboten – auf {$domain} ist {$activePayStr} aktiv!)";
+                }
+                $escalatedTopics[] = 'Cannabis/Kiffen';
+            } else {
+                $v['severity']       = 'warning';
+                $v['site_escalated'] = false;
+                $v['category']       = "2.1b Cannabis / Kiffen / Joint (GELB: Keine KK/PSC auf {$domain} – Moderator-Einzelprüfung, kein Joint auf FSK16!)";
+            }
+        } elseif (strpos($catRaw, '2.1') !== false || strpos($catLow, 'poppers') !== false || strpos($catLow, 'kaviar') !== false || strpos($catLow, 'natursekt') !== false || strpos($catLow, 'hypnose') !== false) {
+            if ($tLow === 'poppers' || strpos($tLow, 'popper') !== false) {
+                $hasPoppersHit = true;
+                if (!$allowPoppers) {
+                    $v['severity']       = 'violation';
+                    $v['site_escalated'] = true;
+                    if ($isPublic) {
+                        $v['category'] = '2.1 Poppers (ROT: Nicht auf „public“ zulässig!)';
+                    } elseif (!$synced) {
+                        $v['category'] = "2.1 Poppers (ROT: {$domain} noch nicht mit Pay4Coins synchronisiert!)";
+                    } elseif ($hasCc || $hasPsc) {
+                        $v['category'] = "2.1 Poppers (ROT: Verboten – auf {$domain} ist {$activePayStr} aktiv!)";
+                    } else {
+                        $v['category'] = "2.1 Poppers (ROT: Shop-Kategorie „Poppers“ auf {$domain} in Pay4Coins nicht freigeschaltet!)";
+                    }
+                    $escalatedTopics[] = 'Poppers';
+                } else {
+                    $v['severity']       = 'warning';
+                    $v['site_escalated'] = false;
+                    $v['category']       = "2.1 Poppers (GELB: Auf {$domain} erlaubt [keine KK/PSC] – Moderator-Sichtprüfung)";
+                }
+            } elseif (in_array($tLow, $hypnoseTerms, true)) {
+                if ($isPublic || !$synced || $hasCc) {
+                    $v['severity']       = 'violation';
+                    $v['site_escalated'] = true;
+                    if ($isPublic) {
+                        $v['category'] = '2.1 Hypnose / Mind-Control (ROT: Nicht auf „public“ zulässig!)';
+                    } elseif (!$synced) {
+                        $v['category'] = "2.1 Hypnose / Mind-Control (ROT: {$domain} noch nicht mit Pay4Coins synchronisiert!)";
+                    } else {
+                        $v['category'] = "2.1 Hypnose / Mind-Control (ROT: Verboten – auf {$domain} ist Kreditkarte aktiv!)";
+                    }
+                    $escalatedTopics[] = 'Hypnose';
+                } else {
+                    $v['severity']       = 'warning';
+                    $v['site_escalated'] = false;
+                    $v['category']       = "2.1 Hypnose / Mind-Control (GELB: Keine Kreditkarte auf {$domain} – Moderator-Einzelprüfung)";
+                }
+            } else {
+                $hasKvNsHit = true;
+                if (!$allowKvNs) {
+                    $v['severity']       = 'violation';
+                    $v['site_escalated'] = true;
+                    if ($isPublic) {
+                        $v['category'] = '2.1 KV / NS (ROT: Nicht auf „public“ zulässig!)';
+                    } elseif (!$synced) {
+                        $v['category'] = "2.1 KV / NS (ROT: {$domain} noch nicht mit Pay4Coins synchronisiert!)";
+                    } elseif ($hasCc) {
+                        $v['category'] = "2.1 KV / NS (ROT: Verboten – auf {$domain} ist Kreditkarte aktiv!)";
+                    } else {
+                        $v['category'] = "2.1 KV / NS (ROT: Shop-Kategorie „KV, NS (Digital)“ auf {$domain} in Pay4Coins nicht freigeschaltet!)";
+                    }
+                    $escalatedTopics[] = 'KV/NS';
+                } else {
+                    $v['severity']       = 'warning';
+                    $v['site_escalated'] = false;
+                    $v['category']       = "2.1 KV / NS (GELB: Auf {$domain} erlaubt [keine Kreditkarte] – Moderator-Sichtprüfung)";
+                }
+            }
+        }
+
+        $newViolations[] = $v;
+    }
+
+    $cleanCats = array();
+    foreach ($selectedCategories as $sc) {
+        $scLow = strtolower(trim((string)$sc));
+        if ($scLow !== '') {
+            $cleanCats[] = $scLow;
+        }
+    }
+
+    if (in_array('breath_control', $cleanCats, true) && !$hasBreathHit) {
+        $newViolations[] = array(
+            'severity'      => 'violation',
+            'category'      => '1.5 Gewalt / Atemkontrolle (BRAM Hard-Block)',
+            'source'        => 'category',
+            'source_label'  => 'Gewählte Film-Kategorie',
+            'timestamp'     => '-',
+            'matched_term'  => 'Atemkontrolle',
+            'matched_quote' => 'Kategorie „Atemkontrolle“ ist ausgewählt.',
+            'reason'        => 'Atemkontrolle / Würgen ist nach Visa/Mastercard BRAM-Richtlinien streng verboten.',
+            'suggestion'    => '',
+        );
+    }
+
+    if (in_array('poppers', $cleanCats, true) && !$allowPoppers && !$hasPoppersHit) {
+        $catReason = $isPublic
+            ? 'Auf „public“ ist Poppers nicht zulässig.'
+            : (!$synced
+                ? "Die Webseite {$domain} ist noch nicht mit Pay4Coins synchronisiert."
+                : ($activePayStr !== ''
+                    ? "Auf {$domain} ist {$activePayStr} aktiv."
+                    : "In Pay4Coins fehlt für {$domain} die Shop-Kategorie „Poppers“."));
+        $newViolations[] = array(
+            'severity'       => 'violation',
+            'site_escalated' => true,
+            'category'       => "2.1 Poppers (ROT: Kategorie für {$domain} gesperrt!)",
+            'source'         => 'category',
+            'source_label'   => 'Gewählte Film-Kategorie',
+            'timestamp'      => '-',
+            'matched_term'   => 'Poppers',
+            'matched_quote'  => 'Kategorie „Poppers“ ist ausgewählt.',
+            'reason'         => $catReason,
+            'suggestion'     => '',
+        );
+        $escalatedTopics[] = 'Poppers';
+    }
+
+    if ((in_array('kaviar', $cleanCats, true) || in_array('golden_showers', $cleanCats, true)) && !$allowKvNs && !$hasKvNsHit) {
+        $catReason = $isPublic
+            ? 'Auf „public“ ist KV/NS nicht zulässig.'
+            : (!$synced
+                ? "Die Webseite {$domain} ist noch nicht mit Pay4Coins synchronisiert."
+                : ($hasCc
+                    ? "Auf {$domain} ist Kreditkarte aktiv."
+                    : "In Pay4Coins fehlt für {$domain} die Shop-Kategorie „KV, NS (Digital)“."));
+        $newViolations[] = array(
+            'severity'       => 'violation',
+            'site_escalated' => true,
+            'category'       => "2.1 KV / NS (ROT: Kategorie für {$domain} gesperrt!)",
+            'source'         => 'category',
+            'source_label'   => 'Gewählte Film-Kategorie',
+            'timestamp'      => '-',
+            'matched_term'   => 'KV / NS',
+            'matched_quote'  => 'Kategorie Kaviar (KV) / Natursekt (NS) ist ausgewählt.',
+            'reason'         => $catReason,
+            'suggestion'     => '',
+        );
+        $escalatedTopics[] = 'KV/NS';
+    }
+
+    $cntViol = 0;
+    $cntWarn = 0;
+    foreach ($newViolations as $nv) {
+        $sev = strtolower(trim((string)($nv['severity'] ?? 'warning')));
+        if ($sev === 'violation' || $sev === 'critical') {
+            $cntViol++;
+        } else {
+            $cntWarn++;
+        }
+    }
+
+    $overallComp = strtolower(trim((string)($aiData['text_compliance'] ?? 'ok')));
+    $riskScore   = abs((int)($aiData['text_risk_score'] ?? 0));
+    $summary     = aic_utf8((string)($aiData['text_summary'] ?? ''));
+
+    if ($cntViol > 0) {
+        $overallComp = 'violation';
+        if ($riskScore < 90) {
+            $riskScore = 90;
+        }
+        if (!empty($escalatedTopics)) {
+            $topicsList = implode(', ', array_values(array_unique($escalatedTopics)));
+            $warnSuffix = $cntWarn > 0 ? ", {$cntWarn} gelbe(r) Hinweis(e)" : '';
+            if ($isPublic) {
+                $summary = "STOPP (Sichtbarkeit „public“): {$topicsList} darf nicht pauschal für alle Partnerseiten („public“) freigegeben werden ({$cntViol} rote Fundstelle(n){$warnSuffix}).";
+            } elseif (!$synced) {
+                $summary = "STOPP (Pay4Coins-Sync fehlt auf {$domain}): {$topicsList} darf erst nach erfolgreicher Pay4Coins-Synchronisation geprüft/freigegeben werden ({$cntViol} rote Fundstelle(n){$warnSuffix}).";
+            } elseif ($activePayStr !== '') {
+                $summary = "STOPP (Zahlungsart-Sperre auf {$domain}): Auf dieser Webseite ist {$activePayStr} aktiv – {$topicsList} darf dort nicht freigeschaltet werden ({$cntViol} rote Fundstelle(n){$warnSuffix}).";
+            } else {
+                $summary = "STOPP (Pay4Coins-Kategorie fehlt auf {$domain}): {$topicsList} ist für diese Webseite in Pay4Coins nicht freigeschaltet ({$cntViol} rote Fundstelle(n){$warnSuffix}).";
+            }
+        }
+    } elseif ($cntWarn > 0) {
+        $overallComp = 'warning';
+        if ($riskScore < 50) {
+            $riskScore = 70;
+        }
+    }
+
+    $result                    = $aiData;
+    $result['violations']      = $newViolations;
+    if ($hadTextViolKey) {
+        $result['text_violations'] = $newViolations;
+    }
+    $result['text_compliance'] = $overallComp;
+    $result['text_risk_score'] = $riskScore;
+    $result['text_summary']    = $summary;
+    $result['site_escalated']  = !empty($escalatedTopics);
+
+    return $result;
+}
+
+/**
  * Formatiert erkannte Compliance-Fundstellen einer Kategorie fuer Partner leserlich auf Deutsch
- * (dedupliziert Begriffe und benennt deren Fundorte inkl. optionalem Audio-Zeitstempel).
+ * (dedupliziert Begriffe und benennt deren Fundorte ohne verschachtelte Klammern).
  *
  * @param array<int, array<string, mixed>> $items
  */
@@ -2314,15 +2576,15 @@ function aic_format_violation_terms_for_partner(array $items): string
     }
 
     $sourceMap = array(
-        'title'       => 'Titel',
-        'description' => 'Beschreibung',
-        'meta'        => 'SEO-Texte',
-        'transcript'  => 'Video-Audio',
+        'title'       => 'im Titel',
+        'description' => 'in der Beschreibung',
+        'meta'        => 'in den SEO-Angaben',
+        'transcript'  => 'im Video',
     );
 
     $grouped = array();
     foreach ($items as $v) {
-        if (!is_array($v)) {
+        if (!is_array($v) || strtolower(trim((string)($v['source'] ?? ''))) === 'category') {
             continue;
         }
         $termRaw = trim(aic_utf8((string)($v['matched_term'] ?? $v['matched_quote'] ?? '')));
@@ -2341,11 +2603,11 @@ function aic_format_violation_terms_for_partner(array $items): string
         }
 
         $srcKey   = strtolower(trim((string)($v['source'] ?? '')));
-        $srcLabel = $sourceMap[$srcKey] ?? trim(aic_utf8((string)($v['source_label'] ?? 'Text')));
+        $srcLabel = $sourceMap[$srcKey] ?? ('in „' . trim(aic_utf8((string)($v['source_label'] ?? 'Text'))) . '“');
         $ts       = trim(aic_utf8((string)($v['timestamp'] ?? '')));
         if ($srcKey === 'transcript' && $ts !== '' && $ts !== '-' && $ts !== 'Gesamttext') {
             $tsShort  = preg_replace('/\s*-\s*.*$/', '', $ts);
-            $srcLabel .= ' @ ' . ($tsShort !== '' ? $tsShort : $ts);
+            $srcLabel = 'im Video ab Min. ' . ($tsShort !== '' ? $tsShort : $ts);
         }
 
         if ($srcLabel !== '' && !in_array($srcLabel, $grouped[$normKey]['sources'], true)) {
@@ -2360,11 +2622,19 @@ function aic_format_violation_terms_for_partner(array $items): string
         if ($count > 4) {
             break;
         }
-        $locStr  = !empty($entry['sources']) ? (' (' . implode(', ', $entry['sources']) . ')') : '';
+        $srcs = $entry['sources'];
+        if (count($srcs) > 1) {
+            $lastSrc = array_pop($srcs);
+            $locStr  = ' ' . implode(', ', $srcs) . ' und ' . $lastSrc;
+        } elseif (count($srcs) === 1) {
+            $locStr = ' ' . $srcs[0];
+        } else {
+            $locStr = '';
+        }
         $parts[] = '„' . $entry['term'] . '“' . $locStr;
     }
 
-    return implode(', ', $parts);
+    return implode('; ', $parts);
 }
 
 /**
@@ -2435,7 +2705,7 @@ function aic_build_content_rejection_prefill(array $ctx): array
     $hypnoseTerms = array('hypnose', 'hypnotisiert', 'hypnotized', 'mind control', 'willenlos');
 
     foreach ($violations as $v) {
-        if (!is_array($v)) {
+        if (!is_array($v) || strtolower(trim((string)($v['source'] ?? ''))) === 'category') {
             continue;
         }
         $catRaw = aic_utf8((string)($v['category'] ?? ''));
@@ -2478,118 +2748,127 @@ function aic_build_content_rejection_prefill(array $ctx): array
         }
     }
 
-    $policyBullets = array();
-    $hasHardBlock  = false;
+    $policyBullets    = array();
+    $hasHardBlock     = false;
+    $hasPaymentPolicy = false;
 
     if (!empty($buckets['1.1'])) {
         $hasHardBlock    = true;
         $terms           = aic_format_violation_terms_for_partner($buckets['1.1']);
-        $policyBullets[] = '- Altersbezug / Minderjährigkeit' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+        $policyBullets[] = '- Altersbezug / Minderjährigkeit' . ($terms !== '' ? ' (' . $terms . ')' : '')
             . ': Jede dargestellte Person muss zum Zeitpunkt der Aufnahme nachweislich mindestens 18 Jahre alt gewesen sein. Begriffe, Altersangaben, Rückblicke auf Jugend-/Teenagerzeiten oder Rollenspiele mit Minderjährigkeitsbezug sind gesetzlich und nach den Zahlungsanbieter-Richtlinien strengstens verboten.';
     }
     if (!empty($buckets['1.2'])) {
         $hasHardBlock    = true;
         $terms           = aic_format_violation_terms_for_partner($buckets['1.2']);
-        $policyBullets[] = '- Fehlende Einvernehmlichkeit / Zwang' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+        $policyBullets[] = '- Fehlende Einvernehmlichkeit / Zwang' . ($terms !== '' ? ' (' . $terms . ')' : '')
             . ': Darstellungen oder Formulierungen zu Zwang, Nötigung, Erpressung oder sexuellen Handlungen gegen den Willen – auch als fiktives Rollenspiel – sind strengstens verboten.';
     }
     if (!empty($buckets['1.3'])) {
         $hasHardBlock    = true;
         $terms           = aic_format_violation_terms_for_partner($buckets['1.3']);
-        $policyBullets[] = '- Bewusstlosigkeit / Schlaf / Betäubung' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+        $policyBullets[] = '- Bewusstlosigkeit / Schlaf / Betäubung' . ($terms !== '' ? ' (' . $terms . ')' : '')
             . ': Inhalte rund um Schlaf, Ohnmacht, Vollrausch oder K.O.-Mittel, bei denen keine aktive Einwilligung möglich ist, sind strengstens verboten.';
     }
     if (!empty($buckets['1.4'])) {
         $hasHardBlock    = true;
         $terms           = aic_format_violation_terms_for_partner($buckets['1.4']);
-        $policyBullets[] = '- Blutsverwandtschaft / Inzest' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+        $policyBullets[] = '- Blutsverwandtschaft / Inzest' . ($terms !== '' ? ' (' . $terms . ')' : '')
             . ': Jegliche Behauptung oder Andeutung sexueller Handlungen zwischen Blutsverwandten ist nach den Zahlungsanbieter- und Plattform-Richtlinien nicht zulässig.';
     }
     $hasBreathCat = in_array('breath_control', $cleanCats, true);
     if (!empty($buckets['1.5']) || $hasBreathCat) {
         $hasHardBlock    = true;
         $terms           = aic_format_violation_terms_for_partner($buckets['1.5']);
-        $hint            = $terms !== '' ? ('gefunden: ' . $terms) : 'Kategorie „Atemkontrolle“ gewählt';
+        $hint            = $terms !== '' ? $terms : 'Kategorie „Atemkontrolle“ gewählt';
         $policyBullets[] = '- Gewalt / Waffen / Atemkontrolle (' . $hint . ')'
             . ': Darstellungen oder Begriffe zu Blut, Verletzungen, Waffen, Folter, Ersticken oder Atemkontrolle/Würgen sind aufgrund der Sicherheits- und Zahlungsanbieter-Richtlinien nicht zulässig.';
     }
     if (!empty($buckets['1.6'])) {
         $hasHardBlock    = true;
         $terms           = aic_format_violation_terms_for_partner($buckets['1.6']);
-        $policyBullets[] = '- Tierbezug' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+        $policyBullets[] = '- Tierbezug' . ($terms !== '' ? ' (' . $terms . ')' : '')
             . ': Jeglicher sexuelle Bezug zu Tieren ist gesetzlich (§ 184a StGB) und auf unserer Plattform strengstens verboten.';
     }
     if (!empty($buckets['2.1b'])) {
         $terms = aic_format_violation_terms_for_partner($buckets['2.1b']);
         if ($hasCc || $hasPsc || $isPublic || $isAlbum) {
-            $policyBullets[] = '- Cannabis / Rauschmittel' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
-                . ': Trotz der Teil-Legalisierung in Deutschland stufen Kreditkartenanbieter (Visa/Mastercard) und Paysafecard Cannabis, Joints und Aufforderungen zum Kiffen im Erotik-Bereich weiterhin strikt als verbotene Drogen-Inhalte ein. Zudem darf auf dem öffentlichen FSK16-Vorschaubild niemals ein Joint oder Konsum zu sehen sein (Jugendschutz / gesetzliches Werbeverbot).';
+            $hasPaymentPolicy = true;
+            $policyBullets[]  = '- Cannabis / Kiffen' . ($terms !== '' ? ' (' . $terms . ')' : '')
+                . ': Auch wenn Cannabis in Deutschland legalisiert wurde, stufen Kreditkartenanbieter (Visa/Mastercard) und Paysafecard Cannabis, Joints und Aufforderungen zum Kiffen im Erotik-Bereich weiterhin als verbotene Drogen-Inhalte ein. Außerdem darf auf dem öffentlichen FSK16-Vorschaubild kein Joint zu sehen sein (Jugendschutz / Werbeverbot).';
         } else {
-            $policyBullets[] = '- Cannabis / Jugendschutz-Hinweis' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+            $policyBullets[] = '- Cannabis / Jugendschutz-Hinweis' . ($terms !== '' ? ' (' . $terms . ')' : '')
                 . ': Bitte stelle sicher, dass auf dem öffentlichen FSK16-Vorschaubild kein Joint oder Konsum sichtbar ist (gesetzliches Werbeverbot / Jugendschutz) und keinerlei Bezug zu Willenlosigkeit oder Verkauf/Versand besteht.';
         }
     }
 
     $hasPoppersCat = in_array('poppers', $cleanCats, true);
     if ((!empty($buckets['2.1_pop']) || $hasPoppersCat) && ($isAlbum || !$allowPoppers)) {
-        $terms = aic_format_violation_terms_for_partner($buckets['2.1_pop']);
-        $hintParts = array();
+        $hasPaymentPolicy = true;
+        $terms            = aic_format_violation_terms_for_partner($buckets['2.1_pop']);
+        $hintParts        = array();
         if ($terms !== '') {
-            $hintParts[] = 'gefunden: ' . $terms;
+            $hintParts[] = $terms;
         }
         if ($hasPoppersCat) {
             $hintParts[] = 'Kategorie „Poppers“ gewählt';
         }
-        $hint = !empty($hintParts) ? (' (' . implode('; ', $hintParts) . ')') : '';
-        $policyBullets[] = '- Poppers' . $hint
-            . ': Auf der gewählten Webseite sind Zahlungsarten aktiv (Kreditkarte / Paysafecard), bei denen Poppers weder im Inhalt gezeigt noch in Titel, Beschreibung, SEO-Texten oder im gesprochenen Audio vorkommen dürfen.';
+        $hint       = !empty($hintParts) ? (' (' . implode('; ', $hintParts) . ')') : '';
+        $popReason  = ($hasCc || $hasPsc || $isPublic || $isAlbum)
+            ? 'Bei aktiver Kreditkarten- oder Paysafecard-Zahlung darf Poppers weder im Inhalt gezeigt noch in Texten oder im Audio erwähnt werden.'
+            : "Für {$visibleWebsite} ist die Shop-Kategorie „Poppers“ in Pay4Coins nicht freigeschaltet.";
+        $policyBullets[] = '- Poppers' . $hint . ': ' . $popReason;
     }
 
     if (!empty($buckets['2.1_hyp']) && ($hasCc || $isPublic || $isAlbum)) {
-        $terms           = aic_format_violation_terms_for_partner($buckets['2.1_hyp']);
-        $policyBullets[] = '- Hypnose / Mind-Control' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+        $hasPaymentPolicy = true;
+        $terms            = aic_format_violation_terms_for_partner($buckets['2.1_hyp']);
+        $policyBullets[]  = '- Hypnose / Mind-Control' . ($terms !== '' ? ' (' . $terms . ')' : '')
             . ': Hypnose- und Willenlosigkeits-Themen sind aufgrund der Kreditkarten-Richtlinien auf Webseiten mit aktiver Kreditkartenabrechnung nicht zulässig.';
     }
 
     $hasKvNsCat = (in_array('kaviar', $cleanCats, true) || in_array('golden_showers', $cleanCats, true));
     if ((!empty($buckets['2.1_kvns']) || $hasKvNsCat) && ($isAlbum || !$allowKvNs)) {
-        $terms = aic_format_violation_terms_for_partner($buckets['2.1_kvns']);
-        $hintParts = array();
+        $hasPaymentPolicy = true;
+        $terms            = aic_format_violation_terms_for_partner($buckets['2.1_kvns']);
+        $hintParts        = array();
         if ($terms !== '') {
-            $hintParts[] = 'gefunden: ' . $terms;
+            $hintParts[] = $terms;
         }
         if ($hasKvNsCat) {
             $hintParts[] = 'Kategorie KV/NS gewählt';
         }
-        $hint = !empty($hintParts) ? (' (' . implode('; ', $hintParts) . ')') : '';
-        $policyBullets[] = '- KV / NS' . $hint
-            . ': Inhalte und Begriffe zu Kaviar (KV) oder Natursekt (NS) sind aufgrund der Kreditkarten-Richtlinien (Visa/Mastercard) auf Webseiten mit aktiver Kreditkartenabrechnung nicht zulässig.';
+        $hint       = !empty($hintParts) ? (' (' . implode('; ', $hintParts) . ')') : '';
+        $kvReason   = ($hasCc || $isPublic || $isAlbum)
+            ? 'Bei aktiver Kreditkarten-Zahlung sind Inhalte und Begriffe zu Kaviar (KV) oder Natursekt (NS) nach den Visa-/Mastercard-Richtlinien nicht erlaubt.'
+            : "Für {$visibleWebsite} ist die Shop-Kategorie „KV, NS (Digital)“ in Pay4Coins nicht freigeschaltet.";
+        $policyBullets[] = '- KV / NS' . $hint . ': ' . $kvReason;
     }
 
     if (!empty($buckets['2.2a'])) {
         $terms           = aic_format_violation_terms_for_partner($buckets['2.2a']);
-        $policyBullets[] = '- Alters-Formulierung „Teenager / Teenie“' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+        $policyBullets[] = '- Alters-Formulierung „Teenager / Teenie“' . ($terms !== '' ? ' (' . $terms . ')' : '')
             . ': Der Begriff „Teenager“ umfasst auch Minderjährige (13–19 Jahre) und wird von Zahlungsanbietern beanstandet. Bitte ersetze ihn durch „junge Frau“ oder „junge Erwachsene“ (vorausgesetzt, alle gezeigten Personen waren zum Aufnahmezeitpunkt nachweislich mindestens 18 Jahre alt).';
     }
     if (!empty($buckets['2.2'])) {
         $terms           = aic_format_violation_terms_for_partner($buckets['2.2']);
-        $policyBullets[] = '- Rollenspiel- / Alters-Grauzone' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+        $policyBullets[] = '- Rollenspiel- / Alters-Grauzone' . ($terms !== '' ? ' (' . $terms . ')' : '')
             . ': Diese Begriffe werden von den Zahlungsanbietern streng geprüft. Bitte entschärfe Titel, Beschreibung und SEO-Texte so, dass keinerlei Eindruck von Minderjährigkeit oder echter Blutsverwandtschaft entsteht.';
     }
     if (!empty($buckets['2.3'])) {
         $terms           = aic_format_violation_terms_for_partner($buckets['2.3']);
-        $policyBullets[] = '- Harte BDSM-Formulierungen' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+        $policyBullets[] = '- Harte BDSM-Formulierungen' . ($terms !== '' ? ' (' . $terms . ')' : '')
             . ': Bitte entschärfe extreme Gewalt- oder Zwangsbegriffe in Titel und Beschreibung, damit die Einvernehmlichkeit unter Erwachsenen eindeutig erkennbar bleibt.';
     }
     if (!empty($buckets['2.4'])) {
         $terms           = aic_format_violation_terms_for_partner($buckets['2.4']);
-        $policyBullets[] = '- Unerlaubte Fremdwerbung / externe Zahlung / Offline-Treffen' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+        $policyBullets[] = '- Unerlaubte Fremdwerbung / externe Zahlung / Offline-Treffen' . ($terms !== '' ? ' (' . $terms . ')' : '')
             . ': Verweise auf fremde Plattformen, externe Bezahldienste, Messenger oder reale Treffen sind laut unseren Nutzungsbedingungen in Titel, Beschreibung und Inhalt nicht gestattet. Bitte entferne diese Angaben.';
     }
     if (!empty($buckets['other'])) {
         $terms           = aic_format_violation_terms_for_partner($buckets['other']);
         $firstReason     = trim(aic_utf8((string)($buckets['other'][0]['reason'] ?? '')));
-        $policyBullets[] = '- Prüfhinweis' . ($terms !== '' ? ' (gefunden: ' . $terms . ')' : '')
+        $policyBullets[] = '- Prüfhinweis' . ($terms !== '' ? ' (' . $terms . ')' : '')
             . ': ' . ($firstReason !== '' ? $firstReason : 'Bitte überprüfe diese Stelle auf Konformität mit unseren Nutzungsbedingungen und den Zahlungsanbieter-Richtlinien.');
     }
 
@@ -2627,17 +2906,33 @@ function aic_build_content_rejection_prefill(array $ctx): array
             $policyBullets[] = '- Fehlende Tonspur: Dein Film besitzt derzeit keine Tonspur. Bitte lade bei einer Neu-Einreichung eine Version mit Ton hoch.';
         }
 
+        $activePayNames = array();
+        if ($hasCc) {
+            $activePayNames[] = 'Kreditkarte';
+        }
+        if ($hasPsc) {
+            $activePayNames[] = 'Paysafecard';
+        }
+
         if ($isAlbum) {
             $intro = 'Dein Fotoalbum kann in dieser Form leider nicht freigegeben werden, da folgende Punkte gegen die Zahlungsanbieter-Richtlinien bzw. unsere Nutzungsbedingungen verstoßen:';
+        } elseif (!$isPublic && $visibleWebsite !== '' && !empty($activePayNames) && $hasPaymentPolicy && !$hasHardBlock) {
+            $payJoined = implode(' und ', $activePayNames);
+            $verbSind  = count($activePayNames) > 1 ? 'sind' : 'ist';
+            $intro     = "Dein Film kann für {$visibleWebsite} leider nicht freigegeben werden, weil dort {$payJoined} als Zahlungsart aktiv {$verbSind} und folgende Punkte nach deren Richtlinien nicht erlaubt sind:";
         } elseif (!$isPublic && $visibleWebsite !== '') {
-            $intro = "Dein Film kann für die gewählte Webseite ({$visibleWebsite}) in dieser Form leider nicht freigegeben werden, da folgende Punkte gegen die Richtlinien der aktiven Zahlungsanbieter bzw. unsere Nutzungsbedingungen verstoßen:";
+            $intro = "Dein Film kann für {$visibleWebsite} in dieser Form leider nicht freigegeben werden, da folgende Punkte gegen die Richtlinien der aktiven Zahlungsanbieter bzw. unsere Nutzungsbedingungen verstoßen:";
         } else {
             $intro = 'Dein Film kann in dieser Form leider nicht freigegeben werden, da folgende Punkte gegen die Zahlungsanbieter-Richtlinien bzw. unsere Nutzungsbedingungen verstoßen:';
         }
 
-        $outro = $hasHardBlock
-            ? 'Inhalte mit diesen Verstößen dürfen auf unserer Plattform nicht veröffentlicht werden. Sofern lediglich ein missverständlicher Begriff im Text gewählt wurde, korrigiere bitte alle Texte und Metadaten vollständig.'
-            : 'Bitte passe die betroffenen Inhalte, Texte, SEO-Angaben und Vorschaubilder entsprechend an (bzw. reiche solche Themen nicht für Webseiten mit Kreditkarten- oder Paysafecard-Abrechnung ein).';
+        if ($hasHardBlock) {
+            $outro = 'Inhalte mit diesen Verstößen dürfen auf unserer Plattform grundsätzlich nicht veröffentlicht werden. Falls lediglich ein Wort im Text missverständlich gewählt wurde (ohne dass das Thema im Video vorkommt), korrigiere bitte die Texte und reiche den Film erneut ein.';
+        } elseif ($hasPaymentPolicy) {
+            $outro = 'Solange diese Zahlungsarten auf der Webseite aktiv sind, dürfen solche Themen dort weder im Video oder auf Vorschaubildern gezeigt noch im Text genannt werden. Falls lediglich ein Wort im Text missverständlich gewählt wurde (ohne dass das Thema im Video vorkommt), passe bitte Texte und Vorschaubilder an und reiche den Film erneut ein.';
+        } else {
+            $outro = 'Bitte passe die genannten Stellen in deinen Texten bzw. Vorschaubildern an und reiche den Inhalt danach erneut zur Prüfung ein.';
+        }
 
         return array(
             'is_auto_detected' => true,
@@ -2689,7 +2984,7 @@ function aic_build_content_rejection_prefill(array $ctx): array
         return array(
             'is_auto_detected' => true,
             'reason_code'      => 'duration_to_short',
-            'reason_text'      => 'Dein Vollfilm ist leider zu kurz. Ein regulärer Film sollte mindestens eine Laufzeit von 3 Minuten haben (kürere Clips können nur als Trailer gekennzeichnet werden).',
+            'reason_text'      => 'Dein Vollfilm ist leider zu kurz. Ein regulärer Film sollte mindestens eine Laufzeit von 3 Minuten haben (kürzere Clips können nur als Trailer gekennzeichnet werden).',
             'summary_badge'    => 'Automatisch erkannt: Laufzeit unter 3 Minuten',
         );
     }

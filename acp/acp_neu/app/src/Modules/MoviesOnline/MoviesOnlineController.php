@@ -727,6 +727,10 @@ final class MoviesOnlineController
             'meta_title'       => $metaTitle,
             'meta_description' => $metaDesc,
         ]);
+        $currentSitePolicy = $merchantDomainPolicies[$currentVisibleForWebsite] ?? ec_site_get_policy_by_domain($currentVisibleForWebsite);
+        if (function_exists('aic_evaluate_movie_site_bram')) {
+            $aiData = aic_evaluate_movie_site_bram($aiData, $currentSitePolicy, $selectedSlaves);
+        }
 
         // Käufe & Zugriffe (movies_access) laden
         $purchasesData = self::loadMoviePurchasesData($fileId);
@@ -810,6 +814,7 @@ final class MoviesOnlineController
             'merchantActors'         => $merchantActors,
             'merchantDomains'        => $merchantDomains,
             'merchantDomainPolicies' => $merchantDomainPolicies,
+            'currentSitePolicy'      => $currentSitePolicy,
             'categoriesByType'       => $categoriesByType,
             'rejectionHistory' => $rejectionHistory,
             'performersData'   => $performersData,
@@ -1594,6 +1599,10 @@ final class MoviesOnlineController
             'meta_title'       => $metaTitle,
             'meta_description' => $metaDesc,
         ]);
+        $currentSitePolicy = $merchantDomainPolicies[$currentVisibleForWebsite] ?? ec_site_get_policy_by_domain($currentVisibleForWebsite);
+        if (function_exists('aic_evaluate_movie_site_bram')) {
+            $aiData = aic_evaluate_movie_site_bram($aiData, $currentSitePolicy, $selectedSlaves);
+        }
 
         $playtimeSeconds = abs((int)($m->playtime_seconds ?? 0));
         $amountSecond    = (float)($m->amount_second ?? 0);
@@ -1662,6 +1671,7 @@ final class MoviesOnlineController
             'merchantActors'         => $merchantActors,
             'merchantDomains'        => $merchantDomains,
             'merchantDomainPolicies' => $merchantDomainPolicies,
+            'currentSitePolicy'      => $currentSitePolicy,
             'categoriesByType'       => $categoriesByType,
             'rejectionHistory' => $rejectionHistory,
             'performersData'   => $performersData,

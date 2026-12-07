@@ -659,6 +659,17 @@ function ec_site_parse_policy(?object $siteRow, string $domainFallback = ''): ar
     $allowPoppers = (!$isPublic && $synced && $hasP4cPoppers && !$hasCreditcard && !$hasPaysafecard);
     $allowKvNs    = (!$isPublic && $synced && $hasP4cKvNsDigital && !$hasCreditcard);
 
+    $lastSyncDe = '';
+    if ($siteRow !== null && property_exists($siteRow, 'last_update_timestamp')) {
+        $rawSyncTs = trim((string)($siteRow->last_update_timestamp ?? ''));
+        if ($rawSyncTs !== '' && strpos($rawSyncTs, '0000') !== 0 && strpos($rawSyncTs, '000-') !== 0) {
+            $tsParsed = strtotime($rawSyncTs);
+            if ($tsParsed !== false) {
+                $lastSyncDe = date('d.m.Y H:i', $tsParsed);
+            }
+        }
+    }
+
     $conflicts = [];
     if ($synced && $hasP4cPoppers && ($hasCreditcard || $hasPaysafecard)) {
         $blockedBy = [];
@@ -689,6 +700,7 @@ function ec_site_parse_policy(?object $siteRow, string $domainFallback = ''): ar
         'has_p4c_kv_ns_shipping' => $hasP4cKvNsShipping,
         'allow_poppers'          => $allowPoppers,
         'allow_kv_ns'            => $allowKvNs,
+        'last_sync_de'           => $lastSyncDe,
         'conflicts'              => $conflicts,
     ];
 }
@@ -725,7 +737,7 @@ function ec_site_get_policy_by_domain(string $domain): array
             $candidates
         );
         $rs = p4c_query(
-            "SELECT `id`, `domain`, `status`, `p4c_shop_categories`, `has_creditcard`, `has_paysafecard`
+            "SELECT `id`, `domain`, `status`, `p4c_shop_categories`, `has_creditcard`, `has_paysafecard`, `last_update_timestamp`
              FROM `sites`
              WHERE LOWER(TRIM(`domain`)) IN (" . implode(',', $escaped) . ")
              ORDER BY `status` DESC, `id` DESC
@@ -874,6 +886,7 @@ function ec_site_policy_data_attributes(array $policy): string
         'data-has-psc'            => !empty($policy['has_paysafecard']) ? '1' : '0',
         'data-synced'             => !empty($policy['synced']) ? '1' : '0',
         'data-p4c-cats'           => implode(', ', array_values($catsMap)),
+        'data-last-sync'          => (string)($policy['last_sync_de'] ?? ''),
         'data-conflicts'          => implode(' | ', $conflicts),
     ];
 

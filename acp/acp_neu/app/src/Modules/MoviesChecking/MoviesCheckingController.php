@@ -42,14 +42,17 @@ final class MoviesCheckingController
     public function list(): string
     {
         require_once SOURCEDIR . '/includes/ai_compliance_core.inc.php';
+        require_once SOURCEDIR . '/includes/p4c_sites_sync.inc.php';
         if (function_exists('aic_ensure_table')) {
             aic_ensure_table();
         }
+        ec_p4c_sites_ensure_schema();
         if (class_exists('CoActorManager')) {
             \CoActorManager::ensureSchema();
         }
 
-        $env = ['llm_ready' => false];
+        $env               = ['llm_ready' => false];
+        $domainPolicyCache = [];
 
         $rs = p4c_query(
             "SELECT m.*,
@@ -100,6 +103,13 @@ final class MoviesCheckingController
                 $textSummary     = self::decodeText((string)($row->text_summary ?? ''));
                 $subtitleStatus  = abs((int)($row->subtitle_status ?? 0));
                 $detectedLang    = (string)($row->detected_language ?? '');
+                $rowViolations   = [];
+                if (!empty($row->text_violations_json)) {
+                    $decViol = json_decode((string)$row->text_violations_json, true);
+                    if (is_array($decViol)) {
+                        $rowViolations = $decViol;
+                    }
+                }
 
                 if ($textCheckStatus !== 2 && function_exists('aic_analyze_texts')) {
                     $rep = aic_analyze_texts([
@@ -147,6 +157,28 @@ final class MoviesCheckingController
                     $textCompliance  = (string)$rep['compliance_status'];
                     $textRiskScore   = abs((int)$rep['risk_score']);
                     $textSummary     = (string)$rep['summary_de'];
+                    $rowViolations   = is_array($rep['violations'] ?? null) ? $rep['violations'] : [];
+                }
+
+                $visWeb = trim((string)($row->visible_for_website ?? ''));
+                if ($visWeb === '') {
+                    $visWeb = 'public';
+                }
+                if (!isset($domainPolicyCache[$visWeb])) {
+                    $domainPolicyCache[$visWeb] = ec_site_get_policy_by_domain($visWeb);
+                }
+                $domPol    = $domainPolicyCache[$visWeb];
+                $selSlaves = array_values(array_filter(array_map('trim', explode(',', (string)($row->category_slave ?? '')))));
+                if (function_exists('aic_evaluate_movie_site_bram')) {
+                    $evalListAi     = aic_evaluate_movie_site_bram([
+                        'text_compliance' => $textCompliance,
+                        'text_risk_score' => $textRiskScore,
+                        'text_summary'    => $textSummary,
+                        'violations'      => $rowViolations,
+                    ], $domPol, $selSlaves);
+                    $textCompliance = (string)$evalListAi['text_compliance'];
+                    $textRiskScore  = abs((int)$evalListAi['text_risk_score']);
+                    $textSummary    = (string)$evalListAi['text_summary'];
                 }
 
                 // Drehpartner / 18+ ID-Shot Status ermitteln
@@ -227,6 +259,10 @@ final class MoviesCheckingController
                     'bram_compliance'     => $textCompliance,
                     'bram_risk_score'     => $textRiskScore,
                     'bram_summary'        => $textSummary,
+                    'visible_for_website' => $visWeb,
+                    'site_has_cc'         => !empty($domPol['has_creditcard']),
+                    'site_has_psc'        => !empty($domPol['has_paysafecard']),
+                    'site_synced'         => !empty($domPol['synced']),
                     'subtitle_status'     => $subtitleStatus,
                     'detected_language'   => $detectedLang,
                     'performers'          => $performerSummary,
@@ -589,6 +625,7 @@ final class MoviesCheckingController
             'create_datetime'     => (string)($m->create_datetime ?? ''),
         ];
 
+        $rawAiData          = $aiData;
         $currentSitePolicy  = $merchantDomainPolicies[$currentVisibleForWebsite] ?? ec_site_get_policy_by_domain($currentVisibleForWebsite);
         $rejectedPerformers = [];
         foreach (($performersData['persons'] ?? []) as $perfItem) {
@@ -596,23 +633,85 @@ final class MoviesCheckingController
                 $rejectedPerformers[] = (string)($perfItem['display_name'] ?? $perfItem['name'] ?? 'Mitwirkende/r');
             }
         }
-        $rejectionPrefill = aic_build_content_rejection_prefill([
-            'content_type'        => 'movie',
-            'title'               => $title,
-            'description'         => $description,
-            'violations'          => $aiData['violations'] ?? [],
-            'visible_for_website' => $currentVisibleForWebsite,
-            'site_policy'         => $currentSitePolicy,
-            'selected_categories' => $selectedSlaves,
-            'actor_exists'        => $currentActorExists,
-            'online_at_too_far'   => $onlineAtTooFar,
-            'online_at_display'   => $onlineAtDisplay,
-            'max_online_at_de'    => $maxOnlineAtDe,
-            'playtime_seconds'    => $playtimeSec,
-            'is_trailer'          => abs((int)($m->preview ?? 0)) === 1,
-            'subtitle_status'     => abs((int)($aiData['subtitle_status'] ?? 0)),
-            'rejected_performers' => $rejectedPerformers,
-        ]);
+
+        $isTrailerFlag = abs((int)($m->preview ?? 0)) === 1;
+        $subStatInt    = abs((int)($rawAiData['subtitle_status'] ?? 0));
+
+        $siteBramMap = [];
+        $evalCurrent = null;
+        $prefillCurrent = null;
+        foreach ($merchantDomainPolicies as $domKey => $domPol) {
+            $evalForDom = aic_evaluate_movie_site_bram($rawAiData, $domPol, $selectedSlaves);
+            $prefillForDom = aic_build_content_rejection_prefill([
+                'content_type'        => 'movie',
+                'title'               => $title,
+                'description'         => $description,
+                'violations'          => $rawAiData['violations'] ?? [],
+                'visible_for_website' => (string)$domKey,
+                'site_policy'         => $domPol,
+                'selected_categories' => $selectedSlaves,
+                'actor_exists'        => $currentActorExists,
+                'online_at_too_far'   => $onlineAtTooFar,
+                'online_at_display'   => $onlineAtDisplay,
+                'max_online_at_de'    => $maxOnlineAtDe,
+                'playtime_seconds'    => $playtimeSec,
+                'is_trailer'          => $isTrailerFlag,
+                'subtitle_status'     => $subStatInt,
+                'rejected_performers' => $rejectedPerformers,
+            ]);
+
+            $catsMap = is_array($domPol['categories_map'] ?? null) ? $domPol['categories_map'] : [];
+            $siteBramMap[(string)$domKey] = [
+                'compliance'        => (string)($evalForDom['text_compliance'] ?? 'ok'),
+                'risk_score'        => abs((int)($evalForDom['text_risk_score'] ?? 0)),
+                'summary'           => (string)($evalForDom['text_summary'] ?? ''),
+                'site_escalated'    => !empty($evalForDom['site_escalated']),
+                'violations'        => is_array($evalForDom['violations'] ?? null) ? $evalForDom['violations'] : [],
+                'policy'            => [
+                    'domain'          => (string)($domPol['domain'] ?? $domKey),
+                    'is_public'       => !empty($domPol['is_public']),
+                    'synced'          => !empty($domPol['synced']),
+                    'has_creditcard'  => !empty($domPol['has_creditcard']),
+                    'has_paysafecard' => !empty($domPol['has_paysafecard']),
+                    'allow_poppers'   => !empty($domPol['allow_poppers']),
+                    'allow_kv_ns'     => !empty($domPol['allow_kv_ns']),
+                    'p4c_cats'        => implode(', ', array_values($catsMap)),
+                    'last_sync_de'    => (string)($domPol['last_sync_de'] ?? ''),
+                ],
+                'rejection_prefill' => $prefillForDom,
+            ];
+
+            if ((string)$domKey === $currentVisibleForWebsite) {
+                $evalCurrent    = $evalForDom;
+                $prefillCurrent = $prefillForDom;
+            }
+        }
+
+        if ($evalCurrent === null) {
+            $evalCurrent = aic_evaluate_movie_site_bram($rawAiData, $currentSitePolicy, $selectedSlaves);
+        }
+        if ($prefillCurrent === null) {
+            $prefillCurrent = aic_build_content_rejection_prefill([
+                'content_type'        => 'movie',
+                'title'               => $title,
+                'description'         => $description,
+                'violations'          => $rawAiData['violations'] ?? [],
+                'visible_for_website' => $currentVisibleForWebsite,
+                'site_policy'         => $currentSitePolicy,
+                'selected_categories' => $selectedSlaves,
+                'actor_exists'        => $currentActorExists,
+                'online_at_too_far'   => $onlineAtTooFar,
+                'online_at_display'   => $onlineAtDisplay,
+                'max_online_at_de'    => $maxOnlineAtDe,
+                'playtime_seconds'    => $playtimeSec,
+                'is_trailer'          => $isTrailerFlag,
+                'subtitle_status'     => $subStatInt,
+                'rejected_performers' => $rejectedPerformers,
+            ]);
+        }
+
+        $aiData           = $evalCurrent;
+        $rejectionPrefill = $prefillCurrent;
 
         return View::render('MoviesChecking', 'detail', [
             'movie'                  => $movieData,
@@ -620,6 +719,8 @@ final class MoviesCheckingController
             'merchantActors'         => $merchantActors,
             'merchantDomains'        => $merchantDomains,
             'merchantDomainPolicies' => $merchantDomainPolicies,
+            'currentSitePolicy'      => $currentSitePolicy,
+            'siteBramMap'            => $siteBramMap,
             'categoriesByType'       => $categoriesByType,
             'rejectionReasons'       => $rejectionReasons,
             'rejectionHistory'       => $rejectionHistory,

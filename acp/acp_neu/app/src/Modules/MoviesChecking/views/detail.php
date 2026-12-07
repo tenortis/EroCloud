@@ -12,6 +12,8 @@ use App\Core\View;
 /** @var array<int, array<string, mixed>> $merchantActors */
 /** @var array<int, string> $merchantDomains */
 /** @var array<string, array<string, mixed>> $merchantDomainPolicies */
+/** @var array<string, mixed> $currentSitePolicy */
+/** @var array<string, array<string, mixed>> $siteBramMap */
 /** @var array<string, array<int, array<string, mixed>>> $categoriesByType */
 /** @var array<int, array<string, mixed>> $rejectionReasons */
 /** @var array<int, array<string, mixed>> $rejectionHistory */
@@ -31,11 +33,12 @@ $actorId    = (int)$movie['actor_id'];
 $fileId     = (string)$movie['file_id'];
 $playtime   = (int)$movie['playtime_seconds'];
 
-$bramComp   = (string)($aiData['text_compliance'] ?? 'pending');
-$bramScore  = (int)($aiData['text_risk_score'] ?? 0);
-$violations = is_array($aiData['violations'] ?? null) ? $aiData['violations'] : [];
-$subStatus  = (int)($aiData['subtitle_status'] ?? 0);
-$detLang    = strtoupper((string)($aiData['detected_language'] ?? ''));
+$bramComp      = (string)($aiData['text_compliance'] ?? 'pending');
+$bramScore     = (int)($aiData['text_risk_score'] ?? 0);
+$bramEscalated = !empty($aiData['site_escalated']);
+$violations    = is_array($aiData['violations'] ?? null) ? $aiData['violations'] : [];
+$subStatus     = (int)($aiData['subtitle_status'] ?? 0);
+$detLang       = strtoupper((string)($aiData['detected_language'] ?? ''));
 
 $bramBannerCls = 'border-success bg-success bg-opacity-10';
 $bramBadgeCls  = 'badge-kkc-success';
@@ -44,7 +47,9 @@ $bramIcon      = 'bi-shield-check';
 if ($bramComp === 'violation') {
     $bramBannerCls = 'border-danger bg-danger bg-opacity-10';
     $bramBadgeCls  = 'badge-kkc-danger';
-    $bramLabel     = 'BRAM Verstoß / Kritisch (Rot)';
+    $bramLabel     = $bramEscalated
+        ? 'BRAM Verstoß / Zahlungsart-Sperre (Rot)'
+        : 'BRAM Verstoß / Kritisch (Rot)';
     $bramIcon      = 'bi-exclamation-octagon-fill';
 } elseif ($bramComp === 'warning') {
     $bramBannerCls = 'border-warning bg-warning bg-opacity-10';
@@ -52,6 +57,20 @@ if ($bramComp === 'violation') {
     $bramLabel     = 'BRAM Hinweis / Prüfen (Gelb)';
     $bramIcon      = 'bi-exclamation-triangle-fill';
 }
+
+$curPolicy      = is_array($currentSitePolicy ?? null) ? $currentSitePolicy : [];
+$curDomainLabel = !empty($curPolicy['is_public'])
+    ? 'Alle Partnerseiten (public)'
+    : (string)($curPolicy['domain'] ?? $movie['visible_for_website'] ?? 'public');
+$curSynced      = !empty($curPolicy['synced']);
+$curIsPublic    = !empty($curPolicy['is_public']);
+$curHasCc       = !empty($curPolicy['has_creditcard']);
+$curHasPsc      = !empty($curPolicy['has_paysafecard']);
+$curAllowPop    = !empty($curPolicy['allow_poppers']);
+$curAllowKvNs   = !empty($curPolicy['allow_kv_ns']);
+$curP4cCatsMap  = is_array($curPolicy['categories_map'] ?? null) ? $curPolicy['categories_map'] : [];
+$curP4cCatsStr  = implode(', ', array_values($curP4cCatsMap));
+$curLastSyncDe  = (string)($curPolicy['last_sync_de'] ?? '');
 
 $categoryGroupLabels = [
     'number_of_people' => ['label' => 'Anzahl der Personen', 'icon' => 'bi-people-fill'],
@@ -168,52 +187,101 @@ $prefillIsAuto     = !empty($rejectionPrefill['is_auto_detected']);
   <div class="tab-pane fade show active" id="mc-tab-review" role="tabpanel">
 
     <!-- BRAM-Schnellstatus-Banner -->
-    <div class="p-3 rounded border mb-3 <?= $bramBannerCls ?>" id="mc-top-bram-banner">
+    <div class="p-3 rounded border mb-3 <?= $bramBannerCls ?>"
+         id="mc-top-bram-banner"
+         data-site-bram-map="<?= View::e((string)json_encode($siteBramMap ?? [], JSON_UNESCAPED_UNICODE)) ?>">
       <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
         <div class="d-flex flex-wrap align-items-center gap-2">
-          <span class="badge-kkc <?= $bramBadgeCls ?> fs-6 py-1 px-2">
+          <span class="badge-kkc <?= $bramBadgeCls ?> fs-6 py-1 px-2" id="mc-top-bram-badge">
             <i class="bi <?= $bramIcon ?> me-1"></i> <?= View::e($bramLabel) ?>
           </span>
-          <span class="badge-kkc badge-kkc-neutral font-monospace">Risiko-Score: <?= $bramScore ?> / 100</span>
-          <span class="small fw-semibold"><?= View::e((string)($aiData['text_summary'] ?? '')) ?></span>
+          <span class="badge-kkc badge-kkc-neutral font-monospace" id="mc-top-bram-score">Risiko-Score: <?= $bramScore ?> / 100</span>
+          <span class="small fw-semibold" id="mc-top-bram-summary"><?= View::e((string)($aiData['text_summary'] ?? '')) ?></span>
         </div>
         <div class="d-flex align-items-center gap-2">
           <button type="button" class="btn btn-sm btn-outline-kkc bg-body" onclick="App.runMovieAiAction(<?= $movieId ?>, 'run_text_check')">
             <i class="bi bi-arrow-repeat me-1"></i> Text-Check mit Formularwerten aktualisieren
           </button>
           <button type="button" class="btn btn-sm btn-outline-kkc bg-body" onclick="document.getElementById('tab-btn-bram')?.click()">
-            Details (<?= count($violations) ?>) <i class="bi bi-arrow-right ms-1"></i>
+            Details (<span id="mc-top-bram-details-cnt"><?= count($violations) ?></span>) <i class="bi bi-arrow-right ms-1"></i>
           </button>
-          <?php if ($bramComp !== 'ok'): ?>
-          <button type="button" class="btn btn-sm <?= $bramComp === 'violation' ? 'btn-danger' : 'btn-warning text-dark' ?> fw-semibold"
+          <button type="button"
+                  id="mc-top-bram-reject-btn"
+                  class="btn btn-sm <?= $bramComp === 'violation' ? 'btn-danger' : 'btn-warning text-dark' ?> fw-semibold <?= $bramComp === 'ok' ? 'd-none' : '' ?>"
                   onclick="App.applyAutoRejectionPrefill('mc', true)">
             <i class="bi bi-x-octagon me-1"></i> Ablehnungstext übernehmen &#x2193;
           </button>
-          <?php endif; ?>
         </div>
       </div>
 
-      <?php if (!empty($violations)): ?>
-      <div class="d-flex flex-wrap gap-2 mt-2 pt-2 border-top" style="border-color: rgba(0,0,0,0.1) !important;">
-        <?php foreach ($violations as $v):
-            $isCrit = in_array((string)($v['severity'] ?? ''), ['violation', 'critical'], true);
-            $tsStr  = (string)($v['timestamp'] ?? '-');
-            $secJump = 0;
-            if (preg_match('/^(\d+):(\d+)$/', $tsStr, $mTs)) {
-                $secJump = ((int)$mTs[1] * 60) + (int)$mTs[2];
-            }
-        ?>
-        <span class="badge <?= $isCrit ? 'bg-danger text-white' : 'bg-warning text-dark' ?> d-inline-flex align-items-center gap-1 py-1 px-2"
-              style="font-size: 0.78rem; <?= $secJump > 0 ? 'cursor:pointer;' : '' ?>"
-              <?php if ($secJump > 0): ?>onclick="App.seekMoviePlayer(<?= $secJump ?>)" title="Klicken, um im Player zu <?= View::e($tsStr) ?> zu springen"<?php endif; ?>>
-          <i class="bi <?= $isCrit ? 'bi-exclamation-octagon-fill' : 'bi-exclamation-triangle-fill' ?>"></i>
-          <strong><?= View::e((string)($v['category'] ?? 'Regel')) ?>:</strong>
-          <span>„<?= View::e((string)($v['matched_term'] ?? '')) ?>“</span>
-          <span class="opacity-75">(<?= View::e((string)($v['source_label'] ?? $v['source'] ?? 'Text')) ?><?= $tsStr !== '-' && $tsStr !== '' ? ' @ ' . View::e($tsStr) : '' ?>)</span>
-        </span>
-        <?php endforeach; ?>
+      <!-- Zahlarten- & Shop-Policy-Vergleich für gewählte Ziel-Webseite (Pay4Coins-Sync) -->
+      <div class="p-2 mt-2 rounded border bg-body bg-opacity-75 d-flex flex-wrap align-items-center gap-2 small" id="mc-bram-site-strip">
+        <span class="text-muted fw-semibold"><i class="bi bi-globe2 me-1"></i>Ziel-Webseite:</span>
+        <strong class="me-1"><?= View::e($curDomainLabel) ?></strong>
+        <span class="text-muted">|</span>
+        <span class="text-muted fw-semibold">Aktive Zahlarten (Pay4Coins):</span>
+        <?php if ($curIsPublic): ?>
+          <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Public: Strengste BRAM-Stufe (keine Poppers / KV / NS / Cannabis)</span>
+        <?php elseif (!$curSynced): ?>
+          <span class="badge bg-warning text-dark"><i class="bi bi-exclamation-circle me-1"></i>Noch nicht mit Pay4Coins synchronisiert</span>
+        <?php else: ?>
+          <?php if ($curHasCc): ?>
+            <span class="badge <?= ($bramComp === 'violation' && $bramEscalated) ? 'bg-danger text-white' : 'bg-primary text-white' ?>">
+              <i class="bi bi-credit-card-2-front-fill me-1"></i>Kreditkarte: AKTIV
+            </span>
+          <?php else: ?>
+            <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">
+              <i class="bi bi-check-circle me-1"></i>Kreditkarte: Aus
+            </span>
+          <?php endif; ?>
+          <?php if ($curHasPsc): ?>
+            <span class="badge <?= ($bramComp === 'violation' && $bramEscalated) ? 'bg-danger text-white' : 'bg-primary text-white' ?>">
+              <i class="bi bi-ticket-perforated-fill me-1"></i>Paysafecard: AKTIV
+            </span>
+          <?php else: ?>
+            <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">
+              <i class="bi bi-check-circle me-1"></i>Paysafecard: Aus
+            </span>
+          <?php endif; ?>
+          <span class="text-muted">|</span>
+          <span class="badge <?= $curAllowPop ? 'bg-success-subtle text-success-emphasis border border-success-subtle' : 'bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle' ?>">
+            Poppers: <?= $curAllowPop ? 'Erlaubt' : 'Gesperrt' ?>
+          </span>
+          <span class="badge <?= $curAllowKvNs ? 'bg-success-subtle text-success-emphasis border border-success-subtle' : 'bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle' ?>">
+            KV/NS: <?= $curAllowKvNs ? 'Erlaubt' : 'Gesperrt' ?>
+          </span>
+          <?php if ($curP4cCatsStr !== ''): ?>
+            <span class="text-muted small">Pay4Coins: <?= View::e($curP4cCatsStr) ?></span>
+          <?php endif; ?>
+          <?php if ($curLastSyncDe !== ''): ?>
+            <span class="text-muted small ms-auto font-monospace">Sync: <?= View::e($curLastSyncDe) ?></span>
+          <?php endif; ?>
+        <?php endif; ?>
       </div>
-      <?php endif; ?>
+
+      <div id="mc-top-bram-pills">
+        <?php if (!empty($violations)): ?>
+        <div class="d-flex flex-wrap gap-2 mt-2 pt-2 border-top" style="border-color: rgba(0,0,0,0.1) !important;">
+          <?php foreach ($violations as $v):
+              $isCrit = in_array((string)($v['severity'] ?? ''), ['violation', 'critical'], true);
+              $tsStr  = (string)($v['timestamp'] ?? '-');
+              $secJump = 0;
+              if (preg_match('/^(\d+):(\d+)$/', $tsStr, $mTs)) {
+                  $secJump = ((int)$mTs[1] * 60) + (int)$mTs[2];
+              }
+          ?>
+          <span class="badge <?= $isCrit ? 'bg-danger text-white' : 'bg-warning text-dark' ?> d-inline-flex align-items-center gap-1 py-1 px-2"
+                style="font-size: 0.78rem; <?= $secJump > 0 ? 'cursor:pointer;' : '' ?>"
+                <?php if ($secJump > 0): ?>onclick="App.seekMoviePlayer(<?= $secJump ?>)" title="Klicken, um im Player zu <?= View::e($tsStr) ?> zu springen"<?php endif; ?>>
+            <i class="bi <?= $isCrit ? 'bi-exclamation-octagon-fill' : 'bi-exclamation-triangle-fill' ?>"></i>
+            <strong><?= View::e((string)($v['category'] ?? 'Regel')) ?>:</strong>
+            <span>„<?= View::e((string)($v['matched_term'] ?? '')) ?>“</span>
+            <span class="opacity-75">(<?= View::e((string)($v['source_label'] ?? $v['source'] ?? 'Text')) ?><?= $tsStr !== '-' && $tsStr !== '' ? ' @ ' . View::e($tsStr) : '' ?>)</span>
+          </span>
+          <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
+      </div>
     </div>
 
     <!-- Sperr-Warnbox falls Veröffentlichungsdatum > 12 Monate in der Zukunft liegt -->
@@ -842,7 +910,7 @@ $prefillIsAuto     = !empty($rejectionPrefill['is_auto_detected']);
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
           <?php if ($prefillBadgeText !== ''): ?>
-          <span class="badge <?= $prefillIsAuto ? 'bg-warning text-dark' : 'bg-light text-muted border' ?>">
+          <span class="badge <?= $prefillIsAuto ? 'bg-warning text-dark' : 'bg-light text-muted border' ?>" id="mc-reject-prefill-badge">
             <i class="bi <?= $prefillIsAuto ? 'bi-magic' : 'bi-card-text' ?> me-1"></i><?= View::e($prefillBadgeText) ?>
           </span>
           <?php endif; ?>

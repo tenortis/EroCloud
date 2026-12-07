@@ -14,6 +14,7 @@ use App\Core\View;
  * @var array<int, array<string, mixed>> $merchantActors
  * @var array<int, string> $merchantDomains
  * @var array<string, array<string, mixed>> $merchantDomainPolicies
+ * @var array<string, mixed> $currentSitePolicy
  * @var array<string, array<int, array<string, mixed>>> $categoriesByType
  * @var array<int, array<string, mixed>> $rejectionHistory
  * @var array<string, mixed> $performersData
@@ -34,6 +35,7 @@ $playtime   = (int)$movie['playtime_seconds'];
 $textCompliance = (string)($aiData['text_compliance'] ?? 'pending');
 $textRiskScore  = (int)($aiData['text_risk_score'] ?? 0);
 $textSummary    = (string)($aiData['text_summary'] ?? '');
+$bramEscalated  = !empty($aiData['site_escalated']);
 $violations     = is_array($aiData['text_violations'] ?? null) ? $aiData['text_violations'] : [];
 $segments       = is_array($aiData['transcript_segments'] ?? null) ? $aiData['transcript_segments'] : [];
 $subStatus      = (int)($aiData['subtitle_status'] ?? 0);
@@ -45,12 +47,26 @@ $bramTitle       = 'BRAM-Status: Unbedenklich (Grün)';
 if (in_array($textCompliance, ['violation', 'red'], true)) {
     $bramBannerClass = 'alert-danger border-danger';
     $bramIconClass   = 'bi-shield-fill-exclamation text-danger';
-    $bramTitle       = 'BRAM-Status: Kritischer Verstoß erkannt (Rot)';
+    $bramTitle       = $bramEscalated
+        ? 'BRAM-Status: Verstoß / Zahlungsart-Sperre (Rot)'
+        : 'BRAM-Status: Kritischer Verstoß erkannt (Rot)';
 } elseif (in_array($textCompliance, ['warning', 'yellow'], true)) {
     $bramBannerClass = 'alert-warning border-warning';
     $bramIconClass   = 'bi-exclamation-triangle-fill text-warning';
     $bramTitle       = 'BRAM-Status: Manuelle Prüfung empfohlen (Gelb)';
 }
+
+$curPolicy      = is_array($currentSitePolicy ?? null) ? $currentSitePolicy : [];
+$curDomainLabel = !empty($curPolicy['is_public'])
+    ? 'Alle Partnerseiten (public)'
+    : (string)($curPolicy['domain'] ?? $movie['visible_for_website'] ?? 'public');
+$curSynced      = !empty($curPolicy['synced']);
+$curIsPublic    = !empty($curPolicy['is_public']);
+$curHasCc       = !empty($curPolicy['has_creditcard']);
+$curHasPsc      = !empty($curPolicy['has_paysafecard']);
+$curAllowPop    = !empty($curPolicy['allow_poppers']);
+$curAllowKvNs   = !empty($curPolicy['allow_kv_ns']);
+$curLastSyncDe  = (string)($curPolicy['last_sync_de'] ?? '');
 
 $categoryGroupLabels = [
     'number_of_people' => ['label' => 'Anzahl der Personen & sexuelle Orientierung', 'icon' => 'bi-people-fill'],
@@ -173,36 +189,68 @@ $onlineAtDisplay  = ($onlineAtRawStr !== '' && !str_starts_with($onlineAtRawStr,
     <div class="tab-pane fade show active" id="tab-me-edit" role="tabpanel">
 
       <!-- BRAM Schnellstatus-Banner -->
-      <div class="alert <?= $bramBannerClass ?> d-flex flex-wrap align-items-center justify-content-between gap-2 py-2.5 px-3 mb-3">
-        <div class="d-flex align-items-center gap-2">
-          <i class="bi <?= $bramIconClass ?> fs-4"></i>
-          <div>
-            <div class="fw-bold"><?= View::e($bramTitle) ?> <span class="badge bg-dark ms-1">Risiko-Score: <?= $textRiskScore ?>/100</span></div>
-            <div class="small"><?= View::e($textSummary ?: 'Keine verbotenen Begriffe in Titel, Beschreibung oder Untertiteln gefunden.') ?></div>
+      <div class="alert <?= $bramBannerClass ?> py-2.5 px-3 mb-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div class="d-flex align-items-center gap-2">
+            <i class="bi <?= $bramIconClass ?> fs-4"></i>
+            <div>
+              <div class="fw-bold"><?= View::e($bramTitle) ?> <span class="badge bg-dark ms-1">Risiko-Score: <?= $textRiskScore ?>/100</span></div>
+              <div class="small"><?= View::e($textSummary ?: 'Keine verbotenen Begriffe in Titel, Beschreibung oder Untertiteln gefunden.') ?></div>
+            </div>
+          </div>
+
+          <div class="d-flex flex-wrap align-items-center gap-1">
+            <?php if (!empty($violations)): ?>
+              <?php foreach (array_slice($violations, 0, 5) as $v):
+                  $vTerm = (string)($v['matched_term'] ?? $v['term'] ?? '');
+                  $vSrc  = (string)($v['source_label'] ?? $v['source'] ?? 'Text');
+                  $vTime = isset($v['timestamp_sec']) && $v['timestamp_sec'] !== null ? (float)$v['timestamp_sec'] : null;
+                  $vIsCrit = in_array((string)($v['severity'] ?? ''), ['violation', 'critical'], true);
+              ?>
+                <?php if ($vTime !== null): ?>
+                  <button type="button" class="btn btn-xs <?= $vIsCrit ? 'btn-danger' : 'btn-warning text-dark' ?> py-0 px-2" style="font-size: 0.75rem;"
+                          onclick="App.seekMoviePlayerTo(<?= $vTime ?>)">
+                    <i class="bi bi-play-fill"></i> „<?= View::e($vTerm) ?>“ (<?= gmdate('i:s', (int)$vTime) ?>)
+                  </button>
+                <?php else: ?>
+                  <span class="badge <?= $vIsCrit ? 'bg-danger' : 'bg-warning text-dark' ?>">„<?= View::e($vTerm) ?>“ (<?= View::e($vSrc) ?>)</span>
+                <?php endif; ?>
+              <?php endforeach; ?>
+            <?php endif; ?>
+            <button type="button" class="btn btn-sm btn-outline-dark py-0.5 px-2 ms-1"
+                    onclick="document.getElementById('tab-btn-me-bram').click()">
+              Details öffnen <i class="bi bi-arrow-right"></i>
+            </button>
           </div>
         </div>
 
-        <div class="d-flex flex-wrap align-items-center gap-1">
-          <?php if (!empty($violations)): ?>
-            <?php foreach (array_slice($violations, 0, 5) as $v):
-                $vTerm = (string)($v['matched_term'] ?? $v['term'] ?? '');
-                $vSrc  = (string)($v['source_label'] ?? $v['source'] ?? 'Text');
-                $vTime = isset($v['timestamp_sec']) && $v['timestamp_sec'] !== null ? (float)$v['timestamp_sec'] : null;
-            ?>
-              <?php if ($vTime !== null): ?>
-                <button type="button" class="btn btn-xs btn-danger py-0 px-2" style="font-size: 0.75rem;"
-                        onclick="App.seekMoviePlayerTo(<?= $vTime ?>)">
-                  <i class="bi bi-play-fill"></i> „<?= View::e($vTerm) ?>“ (<?= gmdate('i:s', (int)$vTime) ?>)
-                </button>
-              <?php else: ?>
-                <span class="badge bg-danger">„<?= View::e($vTerm) ?>“ (<?= View::e($vSrc) ?>)</span>
-              <?php endif; ?>
-            <?php endforeach; ?>
+        <div class="p-2 mt-2 rounded border bg-body bg-opacity-75 d-flex flex-wrap align-items-center gap-2 small">
+          <span class="text-muted fw-semibold"><i class="bi bi-globe2 me-1"></i>Ziel-Webseite:</span>
+          <strong><?= View::e($curDomainLabel) ?></strong>
+          <span class="text-muted">|</span>
+          <span class="text-muted fw-semibold">Aktive Zahlarten (Pay4Coins):</span>
+          <?php if ($curIsPublic): ?>
+            <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Public: Strengste BRAM-Stufe aktiv</span>
+          <?php elseif (!$curSynced): ?>
+            <span class="badge bg-warning text-dark">Noch nicht mit Pay4Coins synchronisiert</span>
+          <?php else: ?>
+            <span class="badge <?= $curHasCc ? (($textCompliance === 'violation' && $bramEscalated) ? 'bg-danger text-white' : 'bg-primary text-white') : 'bg-success-subtle text-success-emphasis border border-success-subtle' ?>">
+              Kreditkarte: <?= $curHasCc ? 'AKTIV' : 'Aus' ?>
+            </span>
+            <span class="badge <?= $curHasPsc ? (($textCompliance === 'violation' && $bramEscalated) ? 'bg-danger text-white' : 'bg-primary text-white') : 'bg-success-subtle text-success-emphasis border border-success-subtle' ?>">
+              Paysafecard: <?= $curHasPsc ? 'AKTIV' : 'Aus' ?>
+            </span>
+            <span class="text-muted">|</span>
+            <span class="badge <?= $curAllowPop ? 'bg-success-subtle text-success-emphasis border border-success-subtle' : 'bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle' ?>">
+              Poppers: <?= $curAllowPop ? 'Erlaubt' : 'Gesperrt' ?>
+            </span>
+            <span class="badge <?= $curAllowKvNs ? 'bg-success-subtle text-success-emphasis border border-success-subtle' : 'bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle' ?>">
+              KV/NS: <?= $curAllowKvNs ? 'Erlaubt' : 'Gesperrt' ?>
+            </span>
+            <?php if ($curLastSyncDe !== ''): ?>
+              <span class="text-muted small ms-auto font-monospace">Sync: <?= View::e($curLastSyncDe) ?></span>
+            <?php endif; ?>
           <?php endif; ?>
-          <button type="button" class="btn btn-sm btn-outline-dark py-0.5 px-2 ms-1"
-                  onclick="document.getElementById('tab-btn-me-bram').click()">
-            Details öffnen <i class="bi bi-arrow-right"></i>
-          </button>
         </div>
       </div>
 

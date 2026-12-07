@@ -248,6 +248,20 @@ $firstMovieId = !empty($movies) ? (int)$movies[0]['id'] : 0;
                   <i class="bi bi-calendar-x-fill me-1"></i>Datum &gt; 12 Mon.
                 </span>
                 <?php endif; ?>
+                <?php
+                  $listVisWeb = (string)($m['visible_for_website'] ?? 'public');
+                  $listHasCc  = !empty($m['site_has_cc']);
+                  $listHasPsc = !empty($m['site_has_psc']);
+                ?>
+                <span class="badge-kkc badge-kkc-neutral ms-1" title="Ziel-Webseite für Veröffentlichung">
+                  <i class="bi bi-globe2 me-1"></i><?= View::e($listVisWeb === 'public' ? 'Alle Seiten (public)' : $listVisWeb) ?>
+                </span>
+                <?php if ($listVisWeb !== 'public' && $listHasCc): ?>
+                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle" title="Kreditkarte auf dieser Seite aktiv (Pay4Coins)">KK aktiv</span>
+                <?php endif; ?>
+                <?php if ($listVisWeb !== 'public' && $listHasPsc): ?>
+                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle" title="Paysafecard auf dieser Seite aktiv (Pay4Coins)">PSC aktiv</span>
+                <?php endif; ?>
               </div>
             </td>
 

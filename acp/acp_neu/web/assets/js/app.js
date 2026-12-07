@@ -646,6 +646,163 @@ const App = {
         warnEl.classList.add('d-none');
       }
     }
+
+    this.syncMovieSiteBramBanner();
+  },
+
+  syncMovieSiteBramBanner() {
+    const banner = document.getElementById('mc-top-bram-banner');
+    const visSelect = document.getElementById('mc-visible-website');
+    if (!banner || !visSelect || !banner.dataset.siteBramMap) return;
+
+    let map = null;
+    try {
+      map = JSON.parse(banner.dataset.siteBramMap);
+    } catch (_) {
+      return;
+    }
+    const entry = map && map[visSelect.value];
+    if (!entry) return;
+
+    const comp = String(entry.compliance || 'ok');
+    const score = Math.max(0, Number(entry.risk_score || 0));
+    const summary = String(entry.summary || '');
+    const escalated = Boolean(entry.site_escalated);
+    const violations = Array.isArray(entry.violations) ? entry.violations : [];
+    const pol = entry.policy || {};
+
+    let bannerCls = 'border-success bg-success bg-opacity-10';
+    let badgeCls = 'badge-kkc-success';
+    let label = 'BRAM Unbedenklich (Grün)';
+    let icon = 'bi-shield-check';
+    let tabPillCls = 'bg-success';
+
+    if (comp === 'violation') {
+      bannerCls = 'border-danger bg-danger bg-opacity-10';
+      badgeCls = 'badge-kkc-danger';
+      label = escalated ? 'BRAM Verstoß / Zahlungsart-Sperre (Rot)' : 'BRAM Verstoß / Kritisch (Rot)';
+      icon = 'bi-exclamation-octagon-fill';
+      tabPillCls = 'bg-danger';
+    } else if (comp === 'warning') {
+      bannerCls = 'border-warning bg-warning bg-opacity-10';
+      badgeCls = 'badge-kkc-warning';
+      label = 'BRAM Hinweis / Prüfen (Gelb)';
+      icon = 'bi-exclamation-triangle-fill';
+      tabPillCls = 'bg-warning text-dark';
+    }
+
+    banner.className = `p-3 rounded border mb-3 ${bannerCls}`;
+
+    const badgeEl = document.getElementById('mc-top-bram-badge');
+    if (badgeEl) {
+      badgeEl.className = `badge-kkc ${badgeCls} fs-6 py-1 px-2`;
+      badgeEl.innerHTML = `<i class="bi ${icon} me-1"></i> ${this.escapeHtml(label)}`;
+    }
+    const scoreEl = document.getElementById('mc-top-bram-score');
+    if (scoreEl) scoreEl.textContent = `Risiko-Score: ${score} / 100`;
+
+    const summaryEl = document.getElementById('mc-top-bram-summary');
+    if (summaryEl) summaryEl.textContent = summary;
+
+    const cntEl = document.getElementById('mc-top-bram-details-cnt');
+    if (cntEl) cntEl.textContent = String(violations.length);
+
+    const tabBadgeEl = document.getElementById('mc-tab-bram-badge');
+    if (tabBadgeEl) {
+      tabBadgeEl.className = `badge rounded-pill ${tabPillCls}`;
+      tabBadgeEl.textContent = `${score}/100`;
+    }
+
+    const rejectBtnEl = document.getElementById('mc-top-bram-reject-btn');
+    if (rejectBtnEl) {
+      rejectBtnEl.className = `btn btn-sm ${comp === 'violation' ? 'btn-danger' : 'btn-warning text-dark'} fw-semibold ${comp === 'ok' ? 'd-none' : ''}`;
+    }
+
+    const stripEl = document.getElementById('mc-bram-site-strip');
+    if (stripEl) {
+      const domLbl = pol.is_public ? 'Alle Partnerseiten (public)' : String(pol.domain || visSelect.value || 'public');
+      let payHtml = '';
+      if (pol.is_public) {
+        payHtml = '<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Public: Strengste BRAM-Stufe (keine Poppers / KV / NS / Cannabis)</span>';
+      } else if (!pol.synced) {
+        payHtml = '<span class="badge bg-warning text-dark"><i class="bi bi-exclamation-circle me-1"></i>Noch nicht mit Pay4Coins synchronisiert</span>';
+      } else {
+        const ccActiveCls = (comp === 'violation' && escalated) ? 'bg-danger text-white' : 'bg-primary text-white';
+        const ccBadge = pol.has_creditcard
+          ? `<span class="badge ${ccActiveCls}"><i class="bi bi-credit-card-2-front-fill me-1"></i>Kreditkarte: AKTIV</span>`
+          : '<span class="badge bg-success-subtle text-success-emphasis border border-success-subtle"><i class="bi bi-check-circle me-1"></i>Kreditkarte: Aus</span>';
+        const pscBadge = pol.has_paysafecard
+          ? `<span class="badge ${ccActiveCls}"><i class="bi bi-ticket-perforated-fill me-1"></i>Paysafecard: AKTIV</span>`
+          : '<span class="badge bg-success-subtle text-success-emphasis border border-success-subtle"><i class="bi bi-check-circle me-1"></i>Paysafecard: Aus</span>';
+        const popBadge = pol.allow_poppers
+          ? '<span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Poppers: Erlaubt</span>'
+          : '<span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">Poppers: Gesperrt</span>';
+        const kvBadge = pol.allow_kv_ns
+          ? '<span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">KV/NS: Erlaubt</span>'
+          : '<span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">KV/NS: Gesperrt</span>';
+        const catsHtml = pol.p4c_cats ? `<span class="text-muted small">Pay4Coins: ${this.escapeHtml(String(pol.p4c_cats))}</span>` : '';
+        const syncHtml = pol.last_sync_de ? `<span class="text-muted small ms-auto font-monospace">Sync: ${this.escapeHtml(String(pol.last_sync_de))}</span>` : '';
+        payHtml = `${ccBadge}${pscBadge}<span class="text-muted">|</span>${popBadge}${kvBadge}${catsHtml}${syncHtml}`;
+      }
+      stripEl.innerHTML = `<span class="text-muted fw-semibold"><i class="bi bi-globe2 me-1"></i>Ziel-Webseite:</span><strong class="me-1">${this.escapeHtml(domLbl)}</strong><span class="text-muted">|</span><span class="text-muted fw-semibold">Aktive Zahlarten (Pay4Coins):</span>${payHtml}`;
+    }
+
+    const pillsEl = document.getElementById('mc-top-bram-pills');
+    if (pillsEl) {
+      if (violations.length > 0) {
+        const pillsHtml = violations.map((v) => {
+          const isCrit = ['violation', 'critical'].includes(String(v.severity || ''));
+          const tsStr = String(v.timestamp || '-');
+          let secJump = 0;
+          const tsMatch = tsStr.match(/^(\d+):(\d+)$/);
+          if (tsMatch) {
+            secJump = (Number(tsMatch[1]) * 60) + Number(tsMatch[2]);
+          }
+          const srcLbl = String(v.source_label || v.source || 'Text');
+          const tsDisplay = (tsStr !== '-' && tsStr !== '') ? ` @ ${this.escapeHtml(tsStr)}` : '';
+          const clickAttr = secJump > 0 ? ` onclick="App.seekMoviePlayer(${secJump})" title="Klicken, um im Player zu ${this.escapeHtml(tsStr)} zu springen"` : '';
+          const cursorStyle = secJump > 0 ? 'cursor:pointer;' : '';
+          return `<span class="badge ${isCrit ? 'bg-danger text-white' : 'bg-warning text-dark'} d-inline-flex align-items-center gap-1 py-1 px-2" style="font-size: 0.78rem; ${cursorStyle}"${clickAttr}>`
+            + `<i class="bi ${isCrit ? 'bi-exclamation-octagon-fill' : 'bi-exclamation-triangle-fill'}"></i>`
+            + `<strong>${this.escapeHtml(String(v.category || 'Regel'))}:</strong>`
+            + `<span>„${this.escapeHtml(String(v.matched_term || ''))}“</span>`
+            + `<span class="opacity-75">(${this.escapeHtml(srcLbl)}${tsDisplay})</span>`
+            + '</span>';
+        }).join('');
+        pillsEl.innerHTML = `<div class="d-flex flex-wrap gap-2 mt-2 pt-2 border-top" style="border-color: rgba(0,0,0,0.1) !important;">${pillsHtml}</div>`;
+      } else {
+        pillsEl.innerHTML = '';
+      }
+    }
+
+    if (entry.rejection_prefill) {
+      const rp = entry.rejection_prefill;
+      const mcForm = document.getElementById('mc-reject-form');
+      const textarea = document.getElementById('mc-rejection-text');
+      const selectEl = document.getElementById('mc-rejection-reason-select');
+      const prevAutoText = mcForm?.dataset?.autoText || '';
+      const newAutoReason = String(rp.reason_code || 'free_text');
+      const newAutoText = String(rp.reason_text || '');
+
+      if (mcForm) {
+        mcForm.dataset.autoReason = newAutoReason;
+        mcForm.dataset.autoText = newAutoText;
+      }
+      if (selectEl) {
+        const optMatch = Array.from(selectEl.options).find((o) => o.value === newAutoReason);
+        if (optMatch) {
+          optMatch.setAttribute('data-long-text', newAutoText);
+        }
+      }
+      const badgeRejEl = document.getElementById('mc-reject-prefill-badge');
+      if (badgeRejEl && rp.summary_badge) {
+        badgeRejEl.className = `badge ${rp.is_auto_detected ? 'bg-warning text-dark' : 'bg-light text-muted border'}`;
+        badgeRejEl.innerHTML = `<i class="bi ${rp.is_auto_detected ? 'bi-magic' : 'bi-card-text'} me-1"></i>${this.escapeHtml(String(rp.summary_badge))}`;
+      }
+      if (!textarea || textarea.value.trim() === '' || textarea.value === prevAutoText) {
+        this.applyAutoRejectionPrefill('mc', false);
+      }
+    }
   },
 
   checkAcpOnlineAtGuard(prefix) {
