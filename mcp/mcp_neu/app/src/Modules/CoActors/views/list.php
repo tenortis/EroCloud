@@ -83,6 +83,9 @@ $ownerId    = (int)($ownerCoActor['id'] ?? 0);
           <p class="small text-muted mb-0" style="line-height: 1.55;">
             <strong class="text-body">Unser Tipp – starte schon jetzt in der Übergangsphase:</strong>
             Du kannst deine bereits veröffentlichten Filme aktuell wie gewohnt weiterverkaufen und auch neue Filme <strong>übergangsweise noch ohne hinterlegten ID-Shot hochladen</strong>. Wir empfehlen dir jedoch dringend, die ID-Shots deiner Drehpartner (per <strong>Smartphone-QR-Code</strong> oder über <strong>„Alte Dokumente hochladen“</strong>) <strong>schon jetzt nach und nach hier hochzuladen</strong> und in deinen Filmen zuzuordnen. So stellst du sicher, dass deine bestehenden und in der Übergangszeit hochgeladenen Filme später nach Ablauf der Übergangsfrist <strong>nahtlos online bleiben und nicht offline geschaltet werden müssen</strong>!
+            <span class="d-block mt-2 text-body">
+              <i class="bi bi-clock-history text-primary me-1"></i><strong>Dauer &amp; sofortige Nutzung:</strong> Die Aufnahme per Smartphone-QR-Code dauert nur ca. 1–2 Minuten. Direkt nach dem Absenden kannst du den Eintrag <strong>sofort ohne Wartezeit</strong> bei deinen Filmen auswählen – die abschließende Prüfung und Bestätigung per E-Mail erfolgt in der Regel innerhalb von <strong>1–2 Werktagen</strong>.
+            </span>
           </p>
         </div>
       </div>
@@ -210,6 +213,14 @@ $ownerId    = (int)($ownerCoActor['id'] ?? 0);
             <div class="small text-muted mb-2">
               Dein eigener Darsteller-Nachweis ist hinterlegt und wird automatisch verwendet, sobald du bei einem Film <strong>„Bin nur ich im Film zu sehen“</strong> oder in der Mehrfachauswahl <strong>„Ich (<?= htmlspecialchars($ownerRealName, ENT_QUOTES, 'UTF-8') ?>)“</strong> auswählst.
             </div>
+            <?php if (($ownerCoActor['checked_status'] ?? '') === 'under_review'): ?>
+              <div class="alert alert-info py-2 px-3 small mb-2 d-flex align-items-start gap-2">
+                <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
+                <div>
+                  <strong>Sofort nutzbar ohne Wartezeit:</strong> Du kannst dich bereits jetzt direkt bei deinen Filmen auswählen. Die abschließende Prüfung durch unser Team erfolgt in der Regel innerhalb von <strong>1–2 Werktagen</strong> (du erhältst danach automatisch eine kurze Bestätigung per E-Mail).
+                </div>
+              </div>
+            <?php endif; ?>
             <div class="d-flex flex-wrap gap-3 small">
               <div><strong>Klarname:</strong> <?= htmlspecialchars($ownerRealName, ENT_QUOTES, 'UTF-8') ?></div>
               <?php if ($ownerCreatorName !== ''): ?>
@@ -401,6 +412,11 @@ $ownerId    = (int)($ownerCoActor['id'] ?? 0);
                     <span class="badge <?= htmlspecialchars((string)$ca['status_badge_cls'], ENT_QUOTES, 'UTF-8') ?>">
                       <?= htmlspecialchars((string)$ca['status_label'], ENT_QUOTES, 'UTF-8') ?>
                     </span>
+                    <?php if (($ca['checked_status'] ?? '') === 'under_review'): ?>
+                      <div class="text-muted mt-1" style="font-size: 0.72rem; line-height: 1.3;">
+                        Sofort nutzbar · Prüfung i. d. R. 1–2 Werktage
+                      </div>
+                    <?php endif; ?>
                   </td>
 
                   <td class="text-end pe-4">

@@ -108,7 +108,7 @@ $maxBirthDateModal = date('Y-m-d', strtotime('-18 years'));
               <i class="bi bi-patch-check-fill me-1"></i> Perfekt! ID-Shot &amp; Unterschrift wurden erfolgreich vom Smartphone übertragen!
             </div>
             <div class="small text-dark">
-              Die Person ist jetzt sofort für deine Filme auswählbar. Du kannst dir die unterschriebene Einverständniserklärung jederzeit für deine Unterlagen als PDF speichern oder ausdrucken.
+              Die Person ist jetzt <strong>sofort ohne Wartezeit</strong> für deine Filme auswählbar. Die abschließende Prüfung erfolgt in der Regel innerhalb von <strong>1–2 Werktagen</strong> (inkl. kurzer Bestätigung per E-Mail). Du kannst dir die unterschriebene Einverständniserklärung jederzeit für deine Unterlagen als PDF speichern oder ausdrucken.
             </div>
           </div>
 

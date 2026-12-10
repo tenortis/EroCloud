@@ -413,7 +413,8 @@ $certUrl      = 'co_actor_media.php?type=certificate&t=' . rawurlencode($token);
     </div>
     <h4 class="fw-bold text-success mb-2">Verifizierung &amp; Unterschrift erfolgreich gespeichert!</h4>
     <p class="text-muted small mb-3">
-      Deine Daten, Live-Kamera-Aufnahmen und deine digitale Unterschrift wurden sicher übermittelt. Das Fenster im Partner-Account aktualisiert sich automatisch.
+      Deine Daten, Live-Kamera-Aufnahmen und deine digitale Unterschrift wurden sicher übermittelt. Das Fenster im Partner-Account aktualisiert sich automatisch.<br>
+      <span class="d-inline-block mt-2 text-body">Der Eintrag ist <strong>ab sofort ohne Wartezeit</strong> für Filme nutzbar – die abschließende Prüfung und Bestätigung per E-Mail erfolgt in der Regel innerhalb von <strong>1–2 Werktagen</strong>.</span>
     </p>
     <div class="d-flex flex-wrap justify-content-center gap-2">
       <a href="<?= htmlspecialchars($certUrl, ENT_QUOTES, 'UTF-8') ?>" target="_blank" id="btn-open-cert-link" class="btn btn-primary fw-semibold">

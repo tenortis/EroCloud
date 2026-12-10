@@ -97,6 +97,11 @@ $ownerStatus     = (string)($ownerCoActor['checked_status'] ?? 'pending_qr');
               <span class="badge <?= htmlspecialchars((string)($ownerCoActor['status_badge_cls'] ?? 'bg-success'), ENT_QUOTES, 'UTF-8') ?> ms-1">
                 <?= htmlspecialchars((string)($ownerCoActor['status_label'] ?? 'Bereit'), ENT_QUOTES, 'UTF-8') ?>
               </span>
+              <?php if ($ownerStatus === 'under_review'): ?>
+                <span class="d-block text-muted mt-1" style="font-size: 0.78rem;">
+                  Du kannst dich bereits jetzt ohne Wartezeit auswählen – die abschließende Prüfung erfolgt in der Regel innerhalb von 1–2 Werktagen.
+                </span>
+              <?php endif; ?>
             </span>
           </div>
           <div class="d-flex align-items-center gap-2">

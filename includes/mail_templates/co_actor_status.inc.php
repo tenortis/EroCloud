@@ -28,7 +28,7 @@ if ($statusType === 'submitted') {
     $badgeColor     = '#0369A1';
     $badgeText      = '&#128241; Smartphone QR-Check abgeschlossen &bull; Bereit zur Nutzung';
     $headline       = 'Hallo ' . $creatorName . ', der QR-Check (' . $refCode . ') ist eingegangen!';
-    $introHtml      = 'die Smartphone-Verifizierung inklusive der 3 Live-Kamera-Aufnahmen und der digitalen Unterschrift auf dem Display wurde soeben vollständig übermittelt. Du kannst die Person ab sofort bei deinen Filmen und Foto-Alben auswählen.';
+    $introHtml      = 'die Smartphone-Verifizierung inklusive der 3 Live-Kamera-Aufnahmen und der digitalen Unterschrift auf dem Display wurde soeben vollständig übermittelt. Du kannst die Person <strong>ab sofort ohne Wartezeit</strong> bei deinen Filmen und Foto-Alben auswählen. Die abschließende Prüfung durch unser Team erfolgt in der Regel innerhalb von 1–2 Werktagen – sobald sie abgeschlossen ist, erhältst du automatisch eine kurze Bestätigung per E-Mail.';
     $statusRowHtml  = '<span style="color: #0369A1; font-weight: 700;">&#10003; Vollständig eingereicht (In Prüfung)</span>';
     $ctaText        = 'Drehpartner &amp; Freigabe-Zertifikat ansehen &rarr;';
 } elseif ($statusType === 'rejected') {
@@ -137,7 +137,7 @@ $rawReason = trim((string)($vars['reason_text'] ?? ''));
 
 $emailTextContent = "Hallo " . trim((string)($vars['creator_name'] ?? 'Creator')) . ",\n\n"
     . ($statusType === 'submitted'
-        ? "die Smartphone-Verifizierung (" . trim((string)($vars['ref_code'] ?? '')) . ") inklusive Kamera-Aufnahmen und digitaler Unterschrift wurde erfolgreich übermittelt.\n\n"
+        ? "die Smartphone-Verifizierung (" . trim((string)($vars['ref_code'] ?? '')) . ") inklusive Kamera-Aufnahmen und digitaler Unterschrift wurde erfolgreich übermittelt. Du kannst den Eintrag ab sofort ohne Wartezeit für deine Filme nutzen. Die abschließende Prüfung erfolgt in der Regel innerhalb von 1–2 Werktagen mit automatischer Bestätigung per E-Mail.\n\n"
         : ($statusType === 'rejected'
             ? "bei der Prüfung des 18+ ID-Checks (" . trim((string)($vars['ref_code'] ?? '')) . ") ist unserem Team ein Punkt aufgefallen. Bitte nimm den ID-Shot per Smartphone-QR-Code kurz neu auf.\n\n"
             : "unser Team hat den 18+ ID-Check und das Model-Release (" . trim((string)($vars['ref_code'] ?? '')) . ") geprüft und dauerhaft bestätigt!\n\n"))
