@@ -48,6 +48,19 @@ if (strpos($access_token_raw, '?') !== false) {
     $access_token_raw = explode('?', $access_token_raw, 2)[0];
 }
 
+// Strikte ASCII-Prüfung verhindert MySQL-Collation-Fehler (utf8mb4 vs. latin1_swedish_ci) bei Bot-/Fuzzing-URLs
+if (
+    preg_match('/^[A-Za-z0-9._-]{8,160}$/', $user_streaming_key) !== 1
+    || preg_match('/^[A-Za-z0-9._-]{1,128}$/', $movie_id_raw) !== 1
+    || preg_match('/^[A-Za-z0-9._-]{4,128}$/', $access_token_raw) !== 1
+) {
+    if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) {
+        @session_write_close();
+    }
+    $api['error'] = 'access denid';
+    print_xml($api);
+}
+
 // =========================================================================
 // STILLE ADMIN-/CREATOR-VORSCHAU (0 Einträge / 0 Updates in `movies_access`)
 // =========================================================================

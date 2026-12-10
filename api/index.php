@@ -46,6 +46,10 @@ function check_api_key_exists($api_key) {
     global $class_errorlog;
     
     if (!isset($_SESSION['api_key']) OR $_SESSION['api_key'] != $api_key) {
+        if ($api_key === '' || preg_match('/^[A-Za-z0-9._-]{8,128}$/', (string)$api_key) !== 1) {
+            $api['error'] = 'api_key false';
+            print_xml($api);
+        }
         
         $rs_merchant = p4c_query("SELECT `id` FROM `merchants` WHERE AES_DECRYPT(`api_key`, '".AES_KEY."') = '".p4c_escape_string($api_key)."' LIMIT 1;",__FILE__,__LINE__);
 

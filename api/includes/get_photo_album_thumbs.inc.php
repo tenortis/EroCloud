@@ -33,15 +33,17 @@ if ($count_photos == 0) {
     if (isset($_GET['user_key']) && is_string($_GET['user_key']) && trim($_GET['user_key']) !== '') {
         // Prüfen ob URL für Streaming oder Download generiert werden soll
         if (isset($_GET['buy_as']) && ($_GET['buy_as'] == 'streaming' || $_GET['buy_as'] == 'download')) {
-            $user_key = $_GET['user_key'];
+            $user_key = trim($_GET['user_key']);
 
-            // Prüfen ob der user_key existiert
-            $rs_user_key = p4c_query("SELECT * FROM `photo_albums_access` WHERE `user_key` = '" . p4c_escape_string($user_key) . "' LIMIT 1;", __FILE__, __LINE__);
-            if ($rs_user_key && p4c_num_rows($rs_user_key) != 0) {
-                $access_obj   = p4c_fetch_object($rs_user_key);
-                if ($access_obj) {
-                    $access_token = (string)$access_obj->access_token;
-                    $is_bought = API_URL . '/MyAlbumPhoto/' . $user_key . '/' . $access_token . '/';
+            // Prüfen ob der user_key gültiges ASCII-Format hat und in der DB existiert
+            if (preg_match('/^[A-Za-z0-9._-]{8,160}$/', $user_key) === 1) {
+                $rs_user_key = p4c_query("SELECT * FROM `photo_albums_access` WHERE `user_key` = '" . p4c_escape_string($user_key) . "' LIMIT 1;", __FILE__, __LINE__);
+                if ($rs_user_key && p4c_num_rows($rs_user_key) != 0) {
+                    $access_obj   = p4c_fetch_object($rs_user_key);
+                    if ($access_obj) {
+                        $access_token = (string)$access_obj->access_token;
+                        $is_bought = API_URL . '/MyAlbumPhoto/' . $user_key . '/' . $access_token . '/';
+                    }
                 }
             }
         }

@@ -30,11 +30,20 @@ if (!isset($_GET['buy_as']) OR !is_string($_GET['buy_as']) OR ($_GET['buy_as'] !
     print_xml($api);
 }
 
-$user_streaming_key = $_GET['user_streaming_key'];
+$user_streaming_key = trim((string)$_GET['user_streaming_key']);
+$movie_id = trim((string)$_GET['movie_id']);
+
+if (
+    preg_match('/^[A-Za-z0-9._-]{8,160}$/', $user_streaming_key) !== 1
+    || preg_match('/^[A-Za-z0-9._-]{1,128}$/', $movie_id) !== 1
+) {
+    $api['error'] = 'access denid';
+    print_xml($api);
+}
 
 // Prüfen ob der user_streaming_key existiert
 $rs_user_streaming_key = p4c_query("SELECT * FROM `movies_access` WHERE `user_streaming_key` = '". p4c_escape_string($user_streaming_key)."' LIMIT 1;",__FILE__,__LINE__);
-if (p4c_num_rows($rs_user_streaming_key) == 0) {
+if (!$rs_user_streaming_key || p4c_num_rows($rs_user_streaming_key) == 0) {
     $api['error'] = 'access denid';
     print_xml($api);
 }
@@ -43,8 +52,6 @@ if (!$access_obj) {
     $api['error'] = 'access denid';
     print_xml($api);
 }
-
-$movie_id = (string)$_GET['movie_id'];
 
 $rs_movie = p4c_query("SELECT * FROM `movies` WHERE `file_id`='".p4c_escape_string($movie_id)."' LIMIT 1;",__FILE__,__LINE__);
 if (p4c_num_rows($rs_movie) == 0) {

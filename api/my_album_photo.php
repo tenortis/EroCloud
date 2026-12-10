@@ -43,11 +43,25 @@ if (!isset($_GET['access_token']) || !is_string($_GET['access_token'])) {
     print_xml($api);
 }
 
-$user_key = (string)$_GET['user_key'];
+$user_key = trim((string)$_GET['user_key']);
+$access_token_in = trim((string)$_GET['access_token']);
+if (strpos($access_token_in, '&') !== false) {
+    $access_token_in = substr($access_token_in, 0, strpos($access_token_in, '&'));
+}
+
+if (
+    $user_key === ''
+    || preg_match('/^[A-Za-z0-9._-]{8,160}$/', $user_key) !== 1
+    || $access_token_in === ''
+    || preg_match('/^[A-Za-z0-9._-]{4,128}$/', $access_token_in) !== 1
+) {
+    $api['error'] = 'access denid 2';
+    print_xml($api);
+}
 
 // Prüfen ob der user_key existiert
 $rs_user_key = p4c_query("SELECT * FROM `photo_albums_access` WHERE `user_key` = '" . p4c_escape_string($user_key) . "' LIMIT 1;", __FILE__, __LINE__);
-if (p4c_num_rows($rs_user_key) == 0) {
+if (!$rs_user_key || p4c_num_rows($rs_user_key) == 0) {
     $api['error'] = 'access denid 2';
     print_xml($api);
 }
@@ -59,7 +73,7 @@ if (!$access_obj) {
 }
 
 // Wenn das Accesstoken nicht korrekt oder abgelaufen ist
-if ($access_obj->access_token != $_GET['access_token'] || (string)($access_obj->access_token_datetime ?? '') < date("Y-m-d H:i:s")) {
+if ((string)$access_obj->access_token !== $access_token_in || (string)($access_obj->access_token_datetime ?? '') < date("Y-m-d H:i:s")) {
     $api['error'] = 'access denid 3';
     print_xml($api);
 }
@@ -67,6 +81,13 @@ if ($access_obj->access_token != $_GET['access_token'] || (string)($access_obj->
 $photo_id = trim((string)$_GET['photo_id']);
 if (strpos($photo_id, '&') !== false) {
     $photo_id = substr($photo_id, 0, strpos($photo_id, '&'));
+}
+if (strpos($photo_id, '?') !== false) {
+    $photo_id = substr($photo_id, 0, strpos($photo_id, '?'));
+}
+if ($photo_id === '' || preg_match('/^[A-Za-z0-9._-]{1,128}$/', $photo_id) !== 1) {
+    no_image();
+    exit;
 }
 
 $rs_photo = p4c_query("SELECT `photo_albums`.`id` AS `id`, `photo_albums`.`storage_location`, `photo_albums_photos`.`merchant_id`, `photo_albums_photos`.`filename`

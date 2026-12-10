@@ -305,7 +305,6 @@ function pixelate($image, $thumb_path, $size = 200, $pixelate_x = 3, $pixelate_y
 }
 
 if (!isset($_GET['photo_id']) || !is_string($_GET['photo_id']) || empty($_GET['photo_id'])) {
-    error_log('[EroCloud Photo Error] Aufruf ohne photo_id Parameter.');
     no_image();
     exit;
 }
@@ -324,15 +323,24 @@ if (preg_match('#^FSK(16|18)/(.+)$#i', $raw_photo_id, $m)) {
 if (strpos($photo_id, '&') !== false) {
     $photo_id = substr($photo_id, 0, strpos($photo_id, '&'));
 }
+if (strpos($photo_id, '?') !== false) {
+    $photo_id = substr($photo_id, 0, strpos($photo_id, '?'));
+}
+
+// Strikte ASCII-ID-Prüfung verhindert MySQL-Collation-Fehler (utf8mb4 vs. latin1_swedish_ci) bei Bot-/Fuzzing-URLs
+if ($photo_id === '' || preg_match('/^[A-Za-z0-9._-]{1,128}$/', $photo_id) !== 1) {
+    no_image();
+    exit;
+}
 
 $rs_photo = p4c_query("SELECT `photo_albums`.`id` AS `album_id`, `photo_albums`.`storage_location`, `photo_albums_photos`.`merchant_id`, `photo_albums_photos`.`filename`
     FROM `photo_albums_photos` INNER JOIN `photo_albums` ON `photo_albums_photos`.`album_id`=`photo_albums`.`album_id` WHERE
         `file_id`='" . p4c_escape_string($photo_id) . "'
     LIMIT 1;", __FILE__, __LINE__);
 
-if (p4c_num_rows($rs_photo) == 0) {
+if (!$rs_photo || p4c_num_rows($rs_photo) == 0) {
     $rs_album_check = p4c_query("SELECT `id` FROM `photo_albums` WHERE `album_id`='" . p4c_escape_string($photo_id) . "' LIMIT 1;", __FILE__, __LINE__);
-    if (p4c_num_rows($rs_album_check) > 0) {
+    if ($rs_album_check && p4c_num_rows($rs_album_check) > 0) {
         $_GET['album_id'] = $photo_id;
         if ($fsk_mode !== null && !isset($_GET['fsk'])) {
             $_GET['fsk'] = $fsk_mode;
@@ -341,7 +349,7 @@ if (p4c_num_rows($rs_photo) == 0) {
         exit;
     }
 
-    error_log('[EroCloud Photo Error] Foto-Eintrag nicht in Datenbank gefunden! File-ID: ' . $raw_photo_id);
+    // Gelöschte oder unbekannte Foto-IDs (z. B. durch Crawler/Caches) ohne .errorlog-Spam mit Fallback-Bild beantworten
     no_image();
     exit;
 }

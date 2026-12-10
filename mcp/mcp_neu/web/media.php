@@ -258,7 +258,7 @@ switch ($type) {
         }
 
         $rawFileId = isset($_GET['id']) ? basename(mcp_media_extract_clean_id((string)$_GET['id'])) : '';
-        if ($rawFileId === '') {
+        if ($rawFileId === '' || preg_match('/^[A-Za-z0-9._-]{3,160}$/', $rawFileId) !== 1) {
             mcp_media_send_fallback_and_exit();
         }
 
@@ -315,7 +315,7 @@ switch ($type) {
         }
 
         $photoId = isset($_GET['photo_id']) ? mcp_media_extract_clean_id((string)$_GET['photo_id']) : '';
-        if ($photoId === '') {
+        if ($photoId === '' || preg_match('/^[A-Za-z0-9._-]{1,128}$/', $photoId) !== 1) {
             mcp_media_send_fallback_and_exit();
         }
 
@@ -374,7 +374,7 @@ switch ($type) {
         require_once SOURCEDIR . '/includes/klassen/VideoStream.inc.php';
 
         $fileIdRaw = isset($_GET['id']) ? mcp_media_extract_clean_id((string)$_GET['id']) : '';
-        if ($fileIdRaw === '' || $merchantId <= 0) {
+        if ($fileIdRaw === '' || $merchantId <= 0 || preg_match('/^[A-Za-z0-9._-]{1,128}$/', $fileIdRaw) !== 1) {
             if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) {
                 @session_write_close();
             }
@@ -463,7 +463,7 @@ switch ($type) {
         }
 
         $fileIdRaw = isset($_GET['id']) ? mcp_media_extract_clean_id((string)$_GET['id']) : '';
-        if ($fileIdRaw === '') {
+        if ($fileIdRaw === '' || preg_match('/^[A-Za-z0-9._-]{1,128}$/', $fileIdRaw) !== 1) {
             mcp_media_send_fallback_and_exit();
         }
 

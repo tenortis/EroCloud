@@ -29,16 +29,23 @@ if (!isset($_GET['buy_as']) OR !is_string($_GET['buy_as']) OR ($_GET['buy_as'] !
     print_xml($api);
 }
 
-$user_key = $_GET['user_key'];
+$user_key = trim((string)$_GET['user_key']);
+$album_id = trim((string)$_GET['album_id']);
 
-// Prüfen ob der user_streaming_key existiert
-$rs_user_key = p4c_query("SELECT * FROM `photo_albums_access` WHERE `user_key` = '". p4c_escape_string($user_key)."' LIMIT 1;",__FILE__,__LINE__);
-if (p4c_num_rows($rs_user_key) == 0) {
+if (
+    preg_match('/^[A-Za-z0-9._-]{8,160}$/', $user_key) !== 1
+    || preg_match('/^[A-Za-z0-9._-]{1,128}$/', $album_id) !== 1
+) {
     $api['error'] = 'access denid';
     print_xml($api);
 }
 
-$album_id = (string)$_GET['album_id'];
+// Prüfen ob der user_streaming_key existiert
+$rs_user_key = p4c_query("SELECT * FROM `photo_albums_access` WHERE `user_key` = '". p4c_escape_string($user_key)."' LIMIT 1;",__FILE__,__LINE__);
+if (!$rs_user_key || p4c_num_rows($rs_user_key) == 0) {
+    $api['error'] = 'access denid';
+    print_xml($api);
+}
 
 $rs_album = p4c_query("SELECT * FROM `photo_albums` WHERE `album_id`='".p4c_escape_string($album_id)."' LIMIT 1;",__FILE__,__LINE__);
 if (!$rs_album || p4c_num_rows($rs_album) == 0) {

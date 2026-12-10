@@ -14,6 +14,17 @@ if (!empty($_GET['album_id']) && is_scalar($_GET['album_id'])) {
 } elseif (!empty($_GET['id']) && is_scalar($_GET['id'])) {
     $fast_album_param = trim((string)$_GET['id']);
 }
+if ($fast_album_param !== '') {
+    if (strpos($fast_album_param, '&') !== false) {
+        $fast_album_param = substr($fast_album_param, 0, strpos($fast_album_param, '&'));
+    }
+    if (strpos($fast_album_param, '?') !== false) {
+        $fast_album_param = substr($fast_album_param, 0, strpos($fast_album_param, '?'));
+    }
+    if (preg_match('/^[A-Za-z0-9._-]{1,128}$/', $fast_album_param) !== 1) {
+        $fast_album_param = '';
+    }
+}
 $fast_fsk = (isset($_GET['fsk']) && is_scalar($_GET['fsk']) && abs((int)$_GET['fsk']) == 18) ? '18' : '16';
 $fast_w   = (isset($_GET['w']) && is_scalar($_GET['w']) && !empty($_GET['w'])) ? abs((int)$_GET['w']) : 0;
 if ($fast_w > 1280) { $fast_w = 1280; }
@@ -54,7 +65,10 @@ header('Access-Control-Allow-Origin: *');
 
 if (!function_exists('send_fallback_and_exit')) {
 function send_fallback_and_exit() {
-    $fallback = SOURCEDIR . '/mcp/images/movie_poster_nopic.jpg';
+    $fallback = SOURCEDIR . '/mcp/mcp_neu/web/assets/img/movie_poster_nopic.jpg';
+    if (!is_file($fallback)) {
+        $fallback = SOURCEDIR . '/mcp/images/movie_poster_nopic.jpg';
+    }
     if (!is_file($fallback)) {
         $fallback = SOURCEDIR . '/acp/images/movie_poster_nopic.jpg';
     }
@@ -90,7 +104,17 @@ if (isset($_GET['album_id']) && is_scalar($_GET['album_id']) && !empty($_GET['al
     $album_param = trim((string)$_GET['id']);
 }
 
-if (empty($album_param)) {
+if ($album_param !== '') {
+    if (strpos($album_param, '&') !== false) {
+        $album_param = substr($album_param, 0, strpos($album_param, '&'));
+    }
+    if (strpos($album_param, '?') !== false) {
+        $album_param = substr($album_param, 0, strpos($album_param, '?'));
+    }
+}
+
+if ($album_param === '' || preg_match('/^[A-Za-z0-9._-]{1,128}$/', $album_param) !== 1) {
+    @p4c_close(DB_HOST);
     send_fallback_and_exit();
 }
 

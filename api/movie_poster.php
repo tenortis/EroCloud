@@ -11,6 +11,17 @@ if (!isset($_GET['file_id']) || !is_scalar($_GET['file_id']) || empty($_GET['fil
 }
 
 $file_id = trim((string)$_GET['file_id']);
+if (strpos($file_id, '&') !== false) {
+    $file_id = substr($file_id, 0, strpos($file_id, '&'));
+}
+if (strpos($file_id, '?') !== false) {
+    $file_id = substr($file_id, 0, strpos($file_id, '?'));
+}
+if ($file_id === '' || preg_match('/^[A-Za-z0-9._-]{1,128}$/', $file_id) !== 1) {
+    header('HTTP/1.1 404 Not Found');
+    echo 'movie id not exists';
+    exit;
+}
 $fsk = '16';
 if (isset($_GET['fsk']) && is_scalar($_GET['fsk'])) {
     $fsk_val = abs((int)$_GET['fsk']);
@@ -83,6 +94,18 @@ if (!isset($_GET['file_id']) || !is_scalar($_GET['file_id']) || empty($_GET['fil
 }
 
 $file_id = trim((string)$_GET['file_id']);
+if (strpos($file_id, '&') !== false) {
+    $file_id = substr($file_id, 0, strpos($file_id, '&'));
+}
+if (strpos($file_id, '?') !== false) {
+    $file_id = substr($file_id, 0, strpos($file_id, '?'));
+}
+if ($file_id === '' || preg_match('/^[A-Za-z0-9._-]{1,128}$/', $file_id) !== 1) {
+    @p4c_close(DB_HOST);
+    header('HTTP/1.1 404 Not Found');
+    echo 'movie id not exists';
+    exit;
+}
 
 $fsk = '16';
 if (isset($_GET['fsk'])) {

@@ -10,7 +10,14 @@ include_once("../config.inc.php");
 include_once(API_DIR."/common.inc.php");
 @session_write_close();
 
-$file_id = (isset($_GET['id']) && is_scalar($_GET['id'])) ? (string)$_GET['id'] : '';
+$file_id = (isset($_GET['id']) && is_scalar($_GET['id'])) ? trim((string)$_GET['id']) : '';
+if (strpos($file_id, '&') !== false) {
+    $file_id = substr($file_id, 0, strpos($file_id, '&'));
+}
+if (strpos($file_id, '?') !== false) {
+    $file_id = substr($file_id, 0, strpos($file_id, '?'));
+}
+$file_id = basename($file_id);
 
 if (strpos($file_id, '_16.') !== false) {
     $fsk = 16;
@@ -18,10 +25,13 @@ if (strpos($file_id, '_16.') !== false) {
     $fsk = 18;
 }
 
-$no_pic = MCP_DIR.'/images/movie_poster_nopic.jpg';
+$no_pic = is_file(MCP_DIR.'/mcp_neu/web/assets/img/movie_poster_nopic.jpg')
+    ? MCP_DIR.'/mcp_neu/web/assets/img/movie_poster_nopic.jpg'
+    : MCP_DIR.'/images/movie_poster_nopic.jpg';
 $filename = $no_pic;
 
-if ($file_id !== '') {
+// Strikte ASCII-Dateinamen-Prüfung verhindert MySQL-Collation-Fehler (utf8mb4 vs. latin1_swedish_ci) bei Bot-/Fuzzing-URLs
+if ($file_id !== '' && preg_match('/^[A-Za-z0-9._-]{3,160}$/', $file_id) === 1) {
     $rs_picture = p4c_query("SELECT `id`, `merchant_id` FROM `actors` WHERE `profile_image_fsk".abs((int)$fsk)."`='".p4c_escape_string($file_id)."' LIMIT 1;",__FILE__,__LINE__);
     if ($rs_picture && p4c_num_rows($rs_picture) == 1) {
         $actor_obj = p4c_fetch_object($rs_picture);
