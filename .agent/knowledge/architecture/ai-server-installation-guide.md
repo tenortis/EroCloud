@@ -1,46 +1,47 @@
 ---
 name: ai-server-installation-guide
-description: Vollständiges Server-Installations-, Kompilierungs- und Betriebs-Handbuch (Runbook) für die lokale KI-Infrastruktur (whisper.cpp, Sprachmodelle, Debian 10 Workarounds, LiveConfig-Pfade und Cronjob) auf dem EroCloud-Server.
-usage: 'Wird automatisch angewendet bei Server-Neuinstallationen, System-Migrationen, Fehlersuche an whisper.cpp/FFmpeg/llama.cpp oder Anpassungen der Linux-Serverumgebung.'
+description: Vollständiges Server-Installations-, Kompilierungs- und Betriebs-Handbuch (Runbook) für die lokale KI-Infrastruktur auf t199.nlserver.net (Ollama mit Gemma 4 26B & 12B Abliterated, whisper.cpp mit Small & Large-v3-Turbo, LiveConfig-Pfade und PHP-8.4-Cronjobs).
+usage: 'Wird automatisch angewendet bei Server-Neuinstallationen, Modell-Updates (Ollama / Gemma 4 / Whisper), System-Migrationen, Fehlersuche an whisper.cpp/FFmpeg/Ollama oder Anpassungen der Linux-Serverumgebung auf t199.'
 ---
 
-# 🛠️ Server-Installations- & Rebuild-Handbuch: Lokale KI-Pipeline (Debian 10 / LiveConfig)
+# 🛠️ Server-Installations- & Rebuild-Handbuch: Lokale KI-Infrastruktur (`t199.nlserver.net`)
 
-> **Kontext-Referenzen:** Ergänzt `@master.md`, `@documentation-standards.md` sowie die Architektur-Dokumentation `@ai-compliance-and-subtitle-pipeline.md`.
-> **Zweck:** Exakte Schritt-für-Schritt-Dokumentation aller Server-Anpassungen, Kompilierungs-Befehle, Workarounds und Pfade, damit das System jederzeit auf diesem oder einem neuen Server identisch reproduziert oder geprüft werden kann.
+> **Kontext-Referenzen:** Ergänzt `@master.md`, `@documentation-standards.md`, `@server-and-system-environment.md` sowie die Architektur-Dokumentation `@ai-compliance-and-subtitle-pipeline.md`.
+> **Zweck:** Exakte Schritt-für-Schritt-Dokumentation aller Server-Dienste, KI-Modelle, Kompilierungs-Befehle, Workarounds und Pfade auf `t199.nlserver.net`, damit das System jederzeit identisch geprüft, erweitert oder reproduziert werden kann.
 
 ---
 
-## 1. 🖥️ Zielsystem & Verzeichnisstruktur auf dem Server
+## 1. 🖥️ Zielsystem, Modelle & Verzeichnisstruktur auf `t199`
 
-* **Server:** `t199.nlserver.net` (Dell PowerEdge R720)
+* **Server:** `t199.nlserver.net` (`91.184.62.199`, Dell PowerEdge R720)
 * **CPU:** 2x Intel Xeon E5-2690 v2 @ 3.00GHz (20 physische Kerne / 40 Threads, unterstützt `SSE3`, `SSSE3`, `AVX`, `F16C` – **kein `AVX2`**)
-* **RAM:** 64 GB DDR3 ECC
-* **OS:** Debian GNU/Linux 10 (Buster), Kernel `4.19.0-21-amd64`
-* **Compiler & Build-Tools:** GCC `8.3.0`, CMake `3.13.4`
-* **Web-Verwaltung:** LiveConfig (Web-Benutzer: `web1`, Gruppe: `web1`)
+* **RAM:** 64 GiB DDR3 ECC (`64.372 MB` RAM + `65.488 MB` Swap)
+* **OS & Laufzeit (aktueller Stand):** **Debian GNU/Linux 11 (Bullseye)**, Kernel `5.10.0-46-amd64`, LiveConfig `2.19.4-release`, produktives PHP **`8.4.28`** (`/opt/php-8.4/bin/php`)
 
-### Wichtige Verzeichnisse (Außerhalb & Innerhalb des Webroots)
-Damit die KI-Programme und großen Sprachmodelle sauber vom Webcode getrennt liegen, aber für den PHP-Webbenutzer (`web1`) und den Cronjob les- und ausführbar sind, wurde folgende Struktur unter `/var/www/web1/` eingerichtet:
+### Wichtige Verzeichnisse & Dienste auf dem Server
+Damit die KI-Programme und Sprachmodelle sauber vom Webcode getrennt liegen, aber für den PHP-Webbenutzer (`web1`), die Cronjobs und das AI-Gateway nutzbar sind, ist folgende Struktur aktiv:
 
-| Pfad auf dem Server | Beschreibung | Berechtigung |
+| Pfad / Dienst auf `t199` | Beschreibung | Berechtigung / Dienst |
 | :--- | :--- | :--- |
-| `/var/www/web1/priv/ai/` | Basisverzeichnis für alle lokalen KI-Tools & Modelle | `web1:web1` (`755`) |
-| `/var/www/web1/priv/ai/whisper.cpp/` | Quellcode & Build-Verzeichnis von `whisper.cpp` | `web1:web1` |
-| `/var/www/web1/priv/ai/whisper.cpp/build/bin/whisper-cli` | Nativ kompiliertes Whisper-Hauptprogramm (statisch gelinkt) | `web1:web1` (`755`) |
-| `/var/www/web1/priv/ai/models/ggml-small-q5_1.bin` | **Standard-Modell (181 MB):** Sehr schnell (~20s pro Kurzvideo, ~430 MB RAM), sehr gute deutsche & englische Erkennung | `web1:web1` (`644`) |
-| `/var/www/web1/priv/ai/models/ggml-large-v3-turbo-q5_0.bin` | **Großes Modell (547 MB):** Maximale Detailtiefe, ~7x langsamer auf CPU (~900 MB RAM) | `web1:web1` (`644`) |
-| `/var/www/web1/priv/tmp/` | LiveConfig `TEMP_DIR` – hier werden kurzzeitig die temporären `.wav`-Dateien und das Worker-Lockfile (`erocloud_ai_worker.lock`) abgelegt | `web1:web1` |
-| `/var/www/web1/htdocs/` | EroCloud Webroot (PHP-Anwendung) | `web1:web1` |
+| `http://127.0.0.1:11434` (`/usr/local/bin/ollama`) | Lokaler **Ollama-Daemon** (`systemd`-Unit `/etc/systemd/system/ollama.service`, `Nice=15`, `OLLAMA_KEEP_ALIVE=24h`) | `ollama:ollama` |
+| `huihui_ai/gemma-4-abliterated:26b` *(in `/usr/share/ollama`)* | **Produktives Hauptmodell für `api/ai_gateway.php` (`16,8 GB`, `25.8B`, `Q4_K_M`, Familie `gemma4`):** Dauerhaft warm im RAM für Pay4Coins-Tickets | `ollama:ollama` |
+| `huihui_ai/gemma-4-abliterated:12b` *(in `/usr/share/ollama`)* | **Installiertes schnelleres Zweit-/Fallback-Modell (`7,0 GB`, `11.9B`, `Q4_K_M`, Familie `gemma4`)** | `ollama:ollama` |
+| `/var/www/web1/priv/ai/` | Basisverzeichnis für `whisper.cpp` & GGML-Audio-Modelle | `web1:web1` (`755`) |
+| `/var/www/web1/priv/ai/whisper.cpp/build/bin/whisper-cli` | Nativ kompiliertes Whisper-Hauptprogramm (`-DGGML_NATIVE=ON`, statisch gelinkt) | `web1:web1` (`755`) |
+| `/var/www/web1/priv/ai/models/ggml-small-q5_1.bin` | **Standard-Whisper-Modell (`181 MB`):** Sehr schnell (~20s pro Kurzvideo, ~430 MB RAM), sehr gute DE/EN-Erkennung | `web1:web1` (`644`) |
+| `/var/www/web1/priv/ai/models/ggml-large-v3-turbo-q5_0.bin` | **Großes Whisper-Modell (`547 MB`):** Maximale Detailtiefe, ~7× langsamer auf CPU (~900 MB RAM) | `web1:web1` (`644`) |
+| `/var/www/web1/tmp/` (bzw. `/var/www/web1/priv/tmp/`) | LiveConfig `TEMP_DIR` – kurzzeitige `.wav`-Dateien, Locks (`erocloud_ai_worker.lock`, `erocloud_ai_gateway_chat.lock`) & Async-Job-State (`ec_ai_jobs/`) | `web1:web1` |
+| `/var/www/web1/htdocs/` | EroCloud Webroot (PHP-Anwendung inkl. `api/ai_gateway.php` & `includes/ai_compliance_core.inc.php`) | `web1:web1` |
 | `/usr/bin/ffmpeg` | System-FFmpeg zur blitzschnellen Extraktion der `16kHz Mono WAV`-Spur aus `.mp4`-Videos | `root:root` (`755`) |
 
 ---
 
-## 2. 🔧 Schritt-für-Schritt Reproduktion der Server-Installation
+## 2. 🔧 Schritt-für-Schritt Reproduktion der `whisper.cpp`-Installation
 
-Falls das System auf einem neuen Server aufgesetzt oder unter Debian 10 (Buster) wiederhergestellt werden muss, sind exakt folgende Schritte auszuführen:
+> **Hinweis zu Debian 11 (aktueller Stand auf `t199`) vs. Debian 10 (historische Erstinstallation):**
+> Auf dem aktuellen **Debian 11 (Bullseye)** bringt das System bereits CMake `3.18+` und GCC `10.2+` mit – dort entfallen die Paketquellen-Umstellung aus Schritt `2.1` sowie der `-lstdc++fs`-Patch aus Schritt `2.3` (ein direktes `cmake -B build -DGGML_NATIVE=ON -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --target whisper-cli -j 20` genügt). Die untenstehenden Workarounds sind als Referenz erhalten, falls jemals auf einem älteren Legacy-System (Debian 10) gebaut werden muss.
 
-### Schritt 2.1: Debian 10 (Buster) Paketquellen auf `archive.debian.org` umstellen
+### Schritt 2.1: Build-Tools installieren (bzw. Legacy-Archivquellen nur unter Debian 10)
 Da Debian 10 (Buster) offiziell im Archiv-Status ist, schlägt `apt-get update` mit Standard-Quellen (`deb.debian.org`) fehl. Ohne das Betriebssystem zu aktualisieren, werden die Paketquellen sicher auf das offizielle Debian-Archiv umgestellt:
 
 ```bash
@@ -123,28 +124,28 @@ chown -R web1:web1 /var/www/web1/priv/ai
 
 ---
 
-## 4. ⏱️ Eingerichteter Hintergrund-Cronjob (LiveConfig)
+## 4. ⏱️ Eingerichteter Hintergrund-Cronjob (LiveConfig / PHP `8.4.28`)
 
-* **Cronjob-Skript:** [`cronjobs/ai_compliance_worker.php`](file:///c:/xampp/htdocs/EroCloud/cronjobs/ai_compliance_worker.php) (dokumentiert in [`cronjobs/jobs.txt`](file:///c:/xampp/htdocs/EroCloud/cronjobs/jobs.txt))
-* **LiveConfig / Crontab-Befehl (alle 2 Minuten):**
+* **Cronjob-Skript:** [`cronjobs/ai_compliance_worker.php`](file:///c:/xampp/htdocs/EroCloud/cronjobs/ai_compliance_worker.php) (siehe `@server-and-system-environment.md`)
+* **Produktiver LiveConfig-Befehl (alle 2 Minuten unter PHP `8.4.28`):**
   ```bash
-  */2 * * * * /usr/bin/php /var/www/web1/htdocs/cronjobs/ai_compliance_worker.php >/dev/null 2>&1
+  */2 * * * * /opt/php-8.4/bin/php /var/www/web1/htdocs/cronjobs/ai_compliance_worker.php >/dev/null 2>&1
   ```
 * **Manueller Test-Aufruf über SSH (ignoriert den Pause-Schalter im ACP durch `--force`):**
   ```bash
-  /usr/bin/php /var/www/web1/htdocs/cronjobs/ai_compliance_worker.php --force --limit=1
+  /opt/php-8.4/bin/php /var/www/web1/htdocs/cronjobs/ai_compliance_worker.php --force --limit=1
   ```
 * **Schutzmechanismen des Cronjobs:**
-  1. **ACP-Hauptschalter (`cron_enabled`):** Liest [`includes/ai_rules/batch_config.json`](file:///c:/xampp/htdocs/EroCloud/includes/ai_rules/batch_config.json). Ist das Häkchen im ACP unter `/KI-Analyse` -> Reiter 2 nicht gesetzt, beendet sich der Cronjob sofort ohne Last.
-  2. **Exklusives Prozess-Lock (`flock`):** Nutzt `/var/www/web1/priv/tmp/erocloud_ai_worker.lock`. Falls ein vorheriger Whisper-Lauf bei einem 30-Minuten-Video länger als 2 Minuten dauert, bricht der nächste Cron-Aufruf sofort sauber ab – es laufen **niemals** zwei Whisper-Prozesse parallel.
+  1. **ACP-Hauptschalter (`cron_enabled`):** Liest [`includes/ai_rules/batch_config.json`](file:///c:/xampp/htdocs/EroCloud/includes/ai_rules/batch_config.json). Ist das Häkchen im ACP v2.0 unter `https://acp.erocloud.net/Startseite#/ai-compliance` (Reiter 2 *„Batch- & Cronjob-Steuerung“*) nicht gesetzt, beendet sich der Cronjob sofort ohne Last.
+  2. **Exklusives Prozess-Lock (`flock`):** Nutzt `TEMP_DIR/erocloud_ai_worker.lock`. Falls ein vorheriger Whisper-Lauf bei einem 30-Minuten-Video länger als 2 Minuten dauert, bricht der nächste Cron-Aufruf sofort sauber ab – es laufen **niemals** zwei Whisper-Prozesse parallel.
   3. **Vorrang für Video-Konvertierung (`pause_on_ffmpeg_convert`):** Prüft `SELECT COUNT(*) FROM movies WHERE convert_status = '1'`. Sobald `convert_movie.php` ein neues Video konvertiert, wartet der KI-Worker automatisch.
   4. **Stummfilm- & Fehler-Toleranz:** Hat ein Video keine Tonspur (`subtitle_status = 3`) oder fehlt die `.mp4`-Datei (`subtitle_status = 4`), wird trotzdem die BRAM-Textprüfung über Titel/Beschreibung ausgeführt und das Video als verarbeitet markiert, damit die Warteschlange niemals blockiert.
 
 ---
 
-## 5. 🧠 Ollama- & Gemma-4-Installation ohne `ollama.com` (Rechenzentrums-Blockade umgehen)
+## 5. 🧠 Ollama- & Gemma-4-Installation (`26B` & `12B` Abliterated) ohne `ollama.com`
 
-Da `ollama.com` (inkl. `registry.ollama.ai`) Zugriffe aus dem Rechenzentrum (`91.184.x.x`) per Cloudflare blockiert, erfolgt die Installation auf `t199.nlserver.net` **100 % ohne `ollama.com`** direkt über **GitHub Releases** (`github.com/ollama/ollama`) und **HuggingFace** (`hf.co/...`):
+Da `ollama.com` (inkl. `registry.ollama.ai`) Zugriffe aus dem Rechenzentrum (`91.184.x.x`) per Cloudflare blockiert, erfolgt die Installation und das Nachziehen von Modellen auf `t199.nlserver.net` **100 % ohne `ollama.com`** direkt über **GitHub Releases** (`github.com/ollama/ollama`) und **HuggingFace** (`hf.co/...`):
 
 ```bash
 # 1. zstd installieren (zum Entpacken des offiziellen GitHub-Archivs)
@@ -156,7 +157,8 @@ tar --use-compress-program=unzstd -xf /tmp/ollama-linux-amd64.tar.zst -C /usr/lo
 ln -sf /usr/local/bin/ollama /usr/bin/ollama
 rm -f /tmp/ollama-linux-amd64.tar.zst
 
-# 3. Systembenutzer & Systemd-Service mit MemoryMax=12G, Nice=15 (FFmpeg-Vorrang) und 24h RAM-Keep-Alive anlegen
+# 3. Systembenutzer & Systemd-Service mit MemoryMax=28G (ausgelegt für das 26B-Modell mit 16,8 GB + KV-Cache,
+#    wobei auf dem 64-GB-Server weiterhin ~46,8 GB RAM frei bleiben), Nice=15 (FFmpeg-Vorrang) und 24h Keep-Alive
 id -u ollama &>/dev/null || useradd -r -s /bin/false -U -m -d /usr/share/ollama ollama
 
 cat << 'EOF' > /etc/systemd/system/ollama.service
@@ -175,7 +177,7 @@ Environment="OLLAMA_HOST=127.0.0.1:11434"
 Environment="OLLAMA_KEEP_ALIVE=24h"
 Environment="OLLAMA_NUM_PARALLEL=1"
 Environment="OLLAMA_MAX_LOADED_MODELS=1"
-MemoryMax=12G
+MemoryMax=28G
 Nice=15
 IOSchedulingClass=best-effort
 IOSchedulingPriority=6
@@ -188,9 +190,26 @@ systemctl daemon-reload
 systemctl enable --now ollama
 sleep 2
 
-# 4. Produktives Hauptmodell: Gemma 4 12B Abliterated (~7,6 GB) direkt von HuggingFace (hf.co) ziehen & auf Kurznamen setzen
-ollama pull hf.co/huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-GGUF:latest
-ollama cp hf.co/huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-GGUF:latest huihui_ai/gemma-4-abliterated:12b
-ollama rm hf.co/huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-GGUF:latest
+# 4A. Produktives Haupt-/Standardmodell: Gemma 4 26B Abliterated (25.8B, Q4_K_M, ~16,8 GB) von HuggingFace (hf.co)
+#     Hinweis: In api/ai_gateway.php als default_model ('huihui_ai/gemma-4-abliterated:26b') hinterlegt!
+ollama pull hf.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF:Q4_K_M
+ollama cp hf.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF:Q4_K_M huihui_ai/gemma-4-abliterated:26b
+ollama rm hf.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF:Q4_K_M
+
+# 4B. Schnelles Zweit-/Fallback-Modell: Gemma 4 12B Abliterated (11.9B, Q4_K_M, ~7,0 GB) von HuggingFace (hf.co)
+ollama pull hf.co/huihui-ai/Huihui-gemma-4-12B-it-abliterated-GGUF:Q4_K_M
+ollama cp hf.co/huihui-ai/Huihui-gemma-4-12B-it-abliterated-GGUF:Q4_K_M huihui_ai/gemma-4-abliterated:12b
+ollama rm hf.co/huihui-ai/Huihui-gemma-4-12B-it-abliterated-GGUF:Q4_K_M
+
+# 5. Installierte Modelle & aktuell warm im RAM geladenes Modell prüfen
 ollama list
+ollama ps
+```
+
+### Live-Diagnose ohne SSH direkt über das EroCloud AI-Gateway
+Der aktuelle Live-Status von `t199` (installierte Ollama-Modelle, `running_models` im RAM, freier Server-RAM, CPU-Load sowie FFmpeg-/Whisper-Ampel) lässt sich jederzeit read-only über den `models`- bzw. `status`-Endpunkt von [`api/ai_gateway.php`](file:///c:/xampp/htdocs/EroCloud/api/ai_gateway.php) abfragen:
+
+```powershell
+$headers = @{ 'X-AI-Api-Key' = '<API_KEY_AUS_AI_GATEWAY>' }
+Invoke-RestMethod -Uri 'https://api.erocloud.net/ai_gateway.php?action=models' -Headers $headers | ConvertTo-Json -Depth 6
 ```
