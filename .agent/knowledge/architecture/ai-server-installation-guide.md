@@ -190,16 +190,16 @@ systemctl daemon-reload
 systemctl enable --now ollama
 sleep 2
 
-# 4A. Produktives Haupt-/Standardmodell: Gemma 4 26B Abliterated (25.8B, Q4_K_M, ~16,8 GB) von HuggingFace (hf.co)
+# 4A. Produktives Haupt-/Standardmodell: Gemma 4 26B-A4B MoE Abliterated (25.8B, Q4_K_M, ~16,8 GB) von HuggingFace (hf.co)
 #     Hinweis: In api/ai_gateway.php als default_model ('huihui_ai/gemma-4-abliterated:26b') hinterlegt!
-ollama pull hf.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF:Q4_K_M
-ollama cp hf.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF:Q4_K_M huihui_ai/gemma-4-abliterated:26b
-ollama rm hf.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated-GGUF:Q4_K_M
+ollama pull hf.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-qat-q4_0-unquantized-abliterated-GGUF:latest
+ollama cp hf.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-qat-q4_0-unquantized-abliterated-GGUF:latest huihui_ai/gemma-4-abliterated:26b
+ollama rm hf.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-qat-q4_0-unquantized-abliterated-GGUF:latest
 
 # 4B. Schnelles Zweit-/Fallback-Modell: Gemma 4 12B Abliterated (11.9B, Q4_K_M, ~7,0 GB) von HuggingFace (hf.co)
-ollama pull hf.co/huihui-ai/Huihui-gemma-4-12B-it-abliterated-GGUF:Q4_K_M
-ollama cp hf.co/huihui-ai/Huihui-gemma-4-12B-it-abliterated-GGUF:Q4_K_M huihui_ai/gemma-4-abliterated:12b
-ollama rm hf.co/huihui-ai/Huihui-gemma-4-12B-it-abliterated-GGUF:Q4_K_M
+ollama pull hf.co/huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-GGUF:latest
+ollama cp hf.co/huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-GGUF:latest huihui_ai/gemma-4-abliterated:12b
+ollama rm hf.co/huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-GGUF:latest
 
 # 5. Installierte Modelle & aktuell warm im RAM geladenes Modell prüfen
 ollama list
